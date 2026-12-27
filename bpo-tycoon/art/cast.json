@@ -1,0 +1,14 @@
+{
+  "agent": {"f": ["Adults/Female_Adult_01", "Adults/Female_Adult_03", "Adults/Female_Adult_05", "Adults/Female_Adult_06", "Adults/Female_Adult_08", "Adults/Female_Adult_13"], "m": ["Adults/Male_Adult_04", "Adults/Male_Adult_06", "Adults/Male_Adult_09", "Adults/Male_Adult_12", "Adults/Male_Adult_16", "Adults/Male_Adult_17"]},
+  "sme": {"f": ["Adults/Female_Adult_09"], "m": ["Adults/Male_Adult_02"]},
+  "sup": {"f": ["Adults/Female_Adult_14"], "m": ["Adults/Male_Adult_08"]},
+  "trn": {"f": ["Adults/Female_Adult_11", "Adults/Female_Adult_02", "Professions/Business_Female_03"], "m": ["Adults/Male_Adult_07", "Adults/Male_Adult_14", "Professions/Business_Male_07"]},
+  "staff": {"f": ["Adults/Female_Adult_02", "Professions/Business_Female_03", "Adults/Female_Adult_14", "Adults/Female_Adult_09"], "m": ["Professions/Business_Male_07", "Adults/Male_Adult_14", "Adults/Male_Adult_08", "Adults/Male_Adult_02"]},
+  "am": {"f": ["Professions/Business_Female_02"], "m": ["Professions/Business_Male_06"]},
+  "mgr": {"f": ["Professions/Business_Female_04"], "m": ["Professions/Business_Male_02"]},
+  "som": {"f": ["Professions/Business_Female_04"], "m": ["Professions/Business_Male_04"]},
+  "you": {"f": ["Professions/Business_Female_01"], "m": ["Professions/Business_Male_03"]},
+  "guard": {"f": ["Professions/Security_Female_01"], "m": ["Professions/Security_Male_01"]},
+  "fac": {"f": ["Adults/Female_Adult_09"], "m": ["Professions/Wood_Male_01"]},
+  "hat": {"f": ["Professions/Construction_Female_01"], "m": ["Professions/Construction_Male_07"]}
+}

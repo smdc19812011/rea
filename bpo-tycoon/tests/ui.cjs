@@ -57,6 +57,21 @@ const url = process.env.URL || 'file://' + path.join(__dirname, '../app/src/main
   await p.evaluate(() => { Sim.S.event = 'ghost'; UI.event(D.EVENTS.find((e) => e.id === 'ghost')); });
   assert(await p.evaluate(() => document.getElementById('tabs').inert)); await p.tap('.dialog .opt >> nth=0');
   assert(await p.evaluate(() => !document.getElementById('tabs').inert && !Sim.S.event));
+  // every sprite the game can ask for was rendered, and every file loads
+  const gone = await p.evaluate(async () => {
+    const bad = [], files = new Set(['props', 'big', 'ops', 'support', 'raw', 'city_day', 'city_night', 'sky_day', 'sky_dusk', 'sky_night']);
+    for (const [job, v] of Object.entries(ART.cast)) for (const id of [...v.f, ...v.m]) {
+      files.add(id); files.add(id + '-face');
+      const need = ['walkF', 'walkB', 'idle', ...(['trn', 'som', 'guard', 'hat', 'sme'].includes(job) ? [] : ['sitF']), ...(job === 'agent' ? ['sitB'] : [])];
+      for (const n of need) if (!ART.people[id]?.[n]?.length) bad.push(job + ' ' + id + ' ' + n);
+    }
+    for (const t of ['none', ...Object.keys(D.INDUSTRIES)]) for (let i = 0; i < 4; i++) if (!ART.props[`desk2_${t}_${i}`]) bad.push('desk2_' + t + i);
+    for (const k of View.propNames) if (!ART.props[k]) bad.push(k);
+    for (const n of D.FEMALE) if (!D.NAMES.first.includes(n)) bad.push(n);
+    await Promise.all([...files].map((f) => { const i = new Image(); i.src = `art/${f}.webp`; return i.decode().catch(() => bad.push(f)); }));
+    return bad;
+  });
+  assert.deepEqual(gone, []);
   await tab('Site'); assert.equal(await p.evaluate(() => onAndroidBack()), true); assert.equal(await p.evaluate(() => onAndroidBack()), false);
   const before = await p.evaluate(() => { Main.setSpeed(0); Main.save(); return [Sim.S.day, Math.round(Sim.S.cash)]; });
   await p.reload(); await p.tap('text=/^Continue/');

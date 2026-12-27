@@ -163,6 +163,9 @@ D.NAMES = {
   last: 'Santos,Reyes,Cruz,Bautista,Ocampo,Garcia,Mendoza,Torres,Villanueva,Ramos,Aquino,Castillo,Flores,Navarro,Salazar,Mercado,Pascual,Soriano,Valdez,Domingo,Lim,Tan,Go,Sy,Abad,Manalo,Dizon,Lacson,Panganiban,Magsino,Khan,Silva,Patel,Costa,Haddad,Nguyen,Morales,Okafor,Rivera,Fernandez'.split(','),
 };
 
+/* first names shown with a woman's portrait; everyone else gets a man's */
+D.FEMALE = new Set('Maricel,Aira,Kristine,Joy,Liezl,Bea,Jessa,Trisha,Hazel,Camille,Nica,Grace,Rhea,Tin,Ella,Lorna,Precious,Shiela,Diane,Kaye,Priya,Sofia,Aisha,Mei,Fatima,Nadia,Elena,Chloe'.split(','));
+
 /* fx keys: cash, morale, rep, rel, absent (share out tomorrow), wear, outage (hours), skill, quit (agents) */
 D.EVENTS = [
   { id: 'typhoon', title: 'Typhoon signal no. 3', text: 'Roads are flooding and the night crew is asking whether to come in. Clients still expect answered phones.', min: 5, w: 1, opts: [

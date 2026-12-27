@@ -291,9 +291,10 @@ const UI = (() => {
     <h3>Your first two weeks</h3>
     <p>1. Win the first request under Clients.<br>2. Fill the leadership gaps under People.<br>3. Let recruiters and trainers bring in 12 agents.<br>4. Add QA, workforce management and IT under Support.<br>5. Bid for the next client only when you have a free bay.</p>
     <h3>Reading the office</h3>
-    <p>Red shirts are supervisors, yellow are subject matter experts, teal are assistant managers, suits are managers. Tap anyone to see how they are doing. A red bubble means someone is close to quitting.</p>
+    <p>The dot over a leader shows the job: red for supervisor, yellow for subject matter expert, teal for assistant manager, blue for account manager, purple for senior operations manager. Tap anyone to see how they are doing. A red bubble means someone is close to quitting.</p>
     <h3>Settings</h3>
     <button class="opt" ${act('sound')} aria-pressed="${!Sim.S.muted}"><b>Sound: ${Sim.S.muted ? 'off' : 'on'}</b><span>Ringing phones and alerts</span></button>
+    <button class="opt" ${act('me')}><b>Your character: ${Sim.S.me === 'm' ? 'man' : 'woman'}</b><span>Tap to change</span></button>
     <p class="mute sm" style="margin-top:12px">The game saves itself on this device every day.</p>
     ${risk('restart', 'Start a new site', 'Tap again to erase this site')}`];
 
@@ -325,6 +326,7 @@ const UI = (() => {
     policy: (k, i) => { Sim.S.policy[k] = +i; if (k === 'share') Sim.placeTeams(); }, auto: () => { Sim.S.policy.auto = !Sim.S.policy.auto; },
     pay: (g, d) => { Sim.setPay(g, +d); }, prem: (id, d) => { const c = Sim.contract(+id); if (c) c.prem = Sim.clamp(c.prem + +d, 0, 10); },
     benefit: (k) => { Sim.S.ben[k] = !Sim.S.ben[k]; }, autoact: () => { Sim.S.autoAct = !Sim.S.autoAct; }, activity: (k) => { if (Sim.runActivity(k)) Sound.play('win'); }, soften: (id) => Sim.soften(+id),
+    me: () => { Sim.S.me = Sim.S.me === 'm' ? 'f' : 'm'; },
     build: () => { if (Sim.buildFloor()) { close(); View.focus(Sim.S.floors.length - 1); Sound.play('win'); } },
     fit: (f, p) => { if (Sim.fitPod(+f, +p)) { Sound.play('win'); View.focus(+f); } },
     upgrade: (u) => { if (Sim.buyUpgrade(u)) Sound.play('win'); },

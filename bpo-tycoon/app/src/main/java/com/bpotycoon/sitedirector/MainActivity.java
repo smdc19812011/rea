@@ -21,7 +21,7 @@ public class MainActivity extends Activity {
     private static final String HOST = "game.invalid";
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html", "js", "text/javascript", "css", "text/css",
-            "woff2", "font/woff2", "txt", "text/plain");
+            "woff2", "font/woff2", "webp", "image/webp", "txt", "text/plain");
     private WebView web;
 
     @Override

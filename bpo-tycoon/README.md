@@ -4,13 +4,14 @@ An offline Android game about running a call center (BPO) site. Self-contained: 
 REA tool in the rest of this repository.
 
 The game is plain HTML, CSS and JavaScript in `app/src/main/assets/www`, hosted by a one-activity Android app.
-No permissions, network access, image files or third-party libraries. Open `index.html` in a browser to play it there.
+No permissions, network access or third-party libraries. Open `index.html` in a browser to play it there.
 
 | File | Holds |
 | --- | --- |
 | `data.js` | Clients and their SLAs, industries, roles, departments, labour market, benefits, activities, upgrades, incidents, goals. Tune the game here. |
 | `sim.js` | Rules and state, no graphics. One tick is one hour. |
 | `view.js` | Animated building: floor plans, characters, pathfinding, camera. |
+| `art/` | Pre-rendered 3D sprites, floors, city and sky. Generated, see below. |
 | `ui.js`, `style.css` | Top bar, sheets, dialogs. |
 | `main.js` | Clock, sound, saving, start-up. |
 
@@ -28,5 +29,17 @@ A Play Store release also needs your own signing key and `gradle bundleRelease`.
 
     node tests/bot.cjs 200 5     # headless autoplay: checks state invariants and balance
     node tests/ui.cjs            # plays the opening through the interface (needs Playwright)
+
+## Art
+
+`art/` renders everything with Blender's Python module (`pip install bpy pillow numpy`) on the game's isometric grid.
+It needs `ART_SRC` with a checkout of `microsoft/Microsoft-Rocketbox` in `rocketbox/` and the Poly Haven models,
+textures and panoramas named in the scripts in `ph/`. A full render takes about an hour on four cores.
+
+    python art/screens.py && python art/people.py 0 1 && python art/props.py 0 1
+    python art/places.py ops support raw city_day city_night && python art/skies.py && python art/pack.py
+
+People and motion: Microsoft Rocketbox, MIT License (`app/src/main/assets/www/art/LICENSES.txt`).
+Plants, books, floor textures, trees and skies: Poly Haven, CC0. Other furniture is modelled in `art/props.py`.
 
 Fonts: Barlow and Barlow Condensed, SIL Open Font License (`fonts/OFL.txt`).
