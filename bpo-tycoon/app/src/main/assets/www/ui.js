@@ -9,7 +9,7 @@ const UI = (() => {
   const ink = (v) => (v >= 65 ? '#0e7a50' : v >= 45 ? '#9a5a00' : '#b8291f'); /* same scale, dark enough for text */
   const hour = (h) => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
   const stack = []; /* open sheet pages, last is visible */
-  let armed = null, down = false;
+  let armed = null, down = false, bankMode = null;
 
   const ICON = {
     clients: '<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="2.5" y="13" width="4.5" height="6" rx="2"/><rect x="17" y="13" width="4.5" height="6" rx="2"/><path d="M19.5 19c0 2-2 3-5 3"/>',
@@ -40,6 +40,9 @@ const UI = (() => {
 
   /* ---------- pages ---------- */
   const views = { people: 'org' };
+  /* strength and weakness, the same two chips wherever a person is shown */
+  const chips = (p) => (D.PROS[p.pro] && D.CONS[p.con] ? `<div class="chips"><span class="pro">${D.PROS[p.pro].name}</span><span class="con">${D.CONS[p.con].name}</span></div>` : '');
+  const MODE = { free: 'Free play', story: 'Story', mission: 'Missions' };
   const P = {};
   P.clients = () => {
     const S = Sim.S;
@@ -62,7 +65,7 @@ const UI = (() => {
     for (const l of open) {
       const I = D.INDUSTRIES[l.ind], day = Sim.freeSlots('day').length, nt = Sim.freeSlots('night').length;
       const lacking = l.need.day > day || l.need.night > nt, cert = I.cert && !Sim.has(I.cert);
-      h += `<div class="card"><div class="top">${mark(l)}<div><b>${esc(l.name)}</b><div class="mute sm">${I.name}. ${I.work}</div></div></div>
+      h += `<div class="card"><div class="top">${mark(l)}<div><b>${esc(l.name)}</b><div class="mute sm">${I.name}. ${I.work}${D.MINDS[l.mind] ? `. Contact: ${D.MINDS[l.mind].name.toLowerCase()}` : ''}</div></div></div>
         <div class="facts"><div><b>$${l.rate.toFixed(2)}</b>per agent hour</div><div><b>${(l.need.day + l.need.night) * D.TEAM_SIZE}</b>agents, ${wants(l)}</div><div><b>${l.weeks} wk</b>term, live in ${l.ramp} days</div><div><b>${Object.keys(l.tgt).length}</b>SLA clauses</div></div>
         <div class="sla">${Object.entries(l.tgt).map(([k, t]) => `<span>${clauseName(k, l.sec)} <b>${clauseTarget(k, t)}</b></span>`).join('')}</div>
         ${l.bid || cert || l.sure ? '' : `<button class="opt" ${act('soften', l.id)} aria-pressed="${l.soft}"><b>${l.soft ? 'Asking for softer SLAs' : 'Ask for softer SLAs'}</b><span>Easier targets, 12 points less chance to win.</span></button>`}
@@ -77,6 +80,7 @@ const UI = (() => {
     if (!c) return ['Client', '<p>This contract has ended.</p>'];
     const I = D.INDUSTRIES[c.ind], next = c.isLive ? 7 - ((S.day - c.wkStart) % 7) : null;
     let h = `<p class="mute">${I.name}. ${I.work}. $${c.rate.toFixed(2)} per agent hour.</p>`;
+    if (D.MINDS[c.mind]) h += `<div class="note go"><b>Their contact: ${D.MINDS[c.mind].name.toLowerCase()}.</b> ${D.MINDS[c.mind].does}.</div>`;
     h += c.isLive ? score(c, true) : `<div class="note">Goes live in ${pl(Math.max(0, c.live - S.day), 'day')}. Have a supervisor and trained agents ready by then. Head count at go-live sets your launch fee.</div>`;
     h += diagnose(c).map((t) => `<div class="note">${t}</div>`).join('');
     h += `<div class="facts"><div><b class="${c.rel < 35 ? 'bad' : ''}">${Math.round(c.rel)}</b>client relationship</div><div><b>${usd(c.yday || 0)}</b>billed yesterday</div><div><b>${Math.min(100, Math.round(c.occ * 100))}%</b>occupancy</div><div><b>${Math.max(0, c.end - S.day)}</b>days left</div>${next ? `<div><b>${pl(next, 'day')}</b>to next review</div>` : ''}</div>`;
@@ -180,9 +184,12 @@ const UI = (() => {
     if (!p) return ['Former employee', '<p>They no longer work here.</p>'];
     const c = p.c && Sim.contract(p.c), sh = Sim.shiftOf(p), tr = D.TRAITS[p.trait];
     let h = `<div class="top">${face(p)}<div><b>${roleOf(p)}</b><div class="mute sm">${c ? esc(c.name) + ', ' : ''}${D.SHIFTS[sh].name.toLowerCase()} shift, ${D.SHIFTS[sh].label}</div></div></div>`;
-    h += statRow('Skill', p.skill) + statRow('Morale', p.morale) + statRow('Engagement', p.eng);
-    h += `<div class="facts"><div><b>${usd(Sim.payOf(p))}</b>per day</div><div><b>${Math.max(0, Sim.S.day - p.since)}</b>days here</div><div><b>${pct(Sim.stays(p, 30))}</b>likely to stay 30 days</div><div><b>${p.st === 'training' ? 'Training' : p.out ? 'Absent' : Sim.onSite(p) ? 'On shift' : 'Off shift'}</b>right now</div></div>`;
+    h += statRow('Skill', p.skill) + statRow('Morale', p.morale) + statRow('Engagement', p.eng) + statRow('Trust in you', p.trust);
+    h += `<div class="facts"><div><b>${usd(Sim.payOf(p))}</b>per day</div><div><b>${Math.max(0, Sim.S.day - p.since)}</b>days here</div><div><b>${pct(Sim.stays(p, 30))}</b>likely to stay 30 days</div><div><b>${p.st === 'training' ? 'Training' : p.out ? 'Absent' : p.late ? 'Late today' : Sim.onSite(p) ? 'On shift' : 'Off shift'}</b>right now</div></div>`;
     if (tr && p.role !== 'agent') h += `<div class="note go"><b>${tr.name}.</b> ${tr.does}.</div>`;
+    if (D.PROS[p.pro] && D.CONS[p.con]) h += `<h3>Character</h3><div class="kv"><span><b class="good">Strength:</b> ${D.PROS[p.pro].name}</span><span class="mute sm">${D.PROS[p.pro].does}</span></div><div class="kv"><span><b class="bad">Weakness:</b> ${D.CONS[p.con].name}</span><span class="mute sm">${D.CONS[p.con].does}</span></div>`;
+    const mind = AI.mind(p);
+    if (mind.length) h += `<p class="mute">On their mind: ${mind.join(', and ')}.</p>`;
     const why = Sim.quitParts(p).filter(([k, v]) => k !== 'life' && v > 0.0008).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => D.EXITS[k].toLowerCase());
     if (why.length) h += `<div class="note">Could leave over: ${why.join(' and ')}.</div>`;
     const goal = Sim.moraleTarget(p);
@@ -190,7 +197,7 @@ const UI = (() => {
     h += risk('fire:' + p.id, 'Let this person go', `Tap again. Severance is ${usd(Sim.payOf(p) * 5)}`);
     return [p.name, h];
   };
-  const candRow = (p, i, a, args, cost) => { const t = D.TRAITS[p.trait]; return `<div class="card"><div class="top">${face(p)}<div><b>${esc(p.name)}</b><div class="mute sm">${t ? `${t.name}. ${t.does}.` : ''} ${usd(Sim.payOf(p))} a day, ${pct(Sim.leadAccept(p))} likely to accept</div></div><span class="num" style="font-size:24px;color:${ink(p.skill)}">${Math.round(p.skill)}</span></div><button class="btn wide ${cost > Sim.S.cash ? '' : 'alt'}" ${act(a, ...args, i)} ${cost > Sim.S.cash ? 'disabled' : ''}>Hire for ${usd(cost)}</button></div>`; };
+  const candRow = (p, i, a, args, cost) => { const t = D.TRAITS[p.trait]; return `<div class="card"><div class="top">${face(p)}<div><b>${esc(p.name)}</b><div class="mute sm">${t ? `${t.name}. ${t.does}.` : ''} ${usd(Sim.payOf(p))} a day, ${pct(Sim.leadAccept(p))} likely to accept</div>${chips(p)}</div><span class="num" style="font-size:24px;color:${ink(p.skill)}">${Math.round(p.skill)}</span></div><button class="btn wide ${cost > Sim.S.cash ? '' : 'alt'}" ${act(a, ...args, i)} ${cost > Sim.S.cash ? 'disabled' : ''}>Hire for ${usd(cost)}</button></div>`; };
   const none = '<p class="mute">No more candidates today. New ones arrive tomorrow. Pay closer to market gets more people to say yes.</p>';
   P.fill = (key) => {
     const s = Sim.slots().find((x) => x.key === key);
@@ -225,10 +232,10 @@ const UI = (() => {
 
   P.site = () => {
     const S = Sim.S, v = views.site || 'floors';
-    let h = seg('site', v, [['floors', 'Floors'], ['up', 'Upgrades']]);
+    let h = seg('site', v, [['floors', 'Floors'], ['up', 'Upgrades'], ['proc', 'Process']]);
     if (v === 'floors') {
       const busy = S.floors.some((f) => f.build > 0), max = Sim.opsFloors().length >= D.MAX_OPS_FLOORS, cost = Sim.floorCost();
-      h += `<button class="btn hot wide" ${act('build')} ${busy || max || S.cash < cost ? 'disabled' : ''}>${max ? 'The tower is at full height' : busy ? 'A floor is under construction' : `Build floor ${S.floors.length + 1} for ${usd(cost)}`}</button>`;
+      h += `<button class="btn hot wide" ${act('build')} ${busy || max || S.cash < cost ? 'disabled' : ''}>${max ? 'The tower is at full height' : busy ? 'A floor is under construction' : `Lease floor ${S.floors.length + 1} for ${usd(cost)}`}</button>`;
       S.floors.map((f, fi) => [f, fi]).reverse().forEach(([f, fi]) => {
         h += `<h3>Floor ${f.n}${f.kind === 'support' ? ', support services' : ''}</h3>`;
         if (f.build > 0) { h += `<p class="mute">Ready in about ${pl(Math.ceil(f.build), 'day')}.</p>`; return; }
@@ -237,7 +244,8 @@ const UI = (() => {
           ? `<button ${act('page', 'bay', fi, pi)}><b>Bay ${pi + 1}</b><br>${['day', 'night'].map((s) => { const t = Sim.team(p[s]); return t ? `${D.SHIFTS[s].name}: ${esc(Sim.contract(t.c).name)}` : `<span class="mute">${D.SHIFTS[s].name}: free</span>`; }).join('<br>')}</button>`
           : `<button class="raw" ${act('fit', fi, pi)} ${S.cash < Sim.podCost() ? 'disabled' : ''}><b>Bay ${pi + 1}</b><br>Fit out 12 seats<br><span class="num">${usd(Sim.podCost())}</span></button>`)).join('') + '</div>';
       });
-    } else {
+    } else if (v === 'proc') h += processPage();
+    else {
       let grp = '';
       for (const [k, u] of Object.entries(D.UPGRADES)) {
         if (u.group !== grp) { grp = u.group; h += `<h3>${grp}</h3>`; }
@@ -246,6 +254,64 @@ const UI = (() => {
       }
     }
     return ['Site', h];
+  };
+  const LEVEL = ['', 'Broken', 'Patchy', 'Standard', 'Strong', 'Best in class'];
+  function processPage() {
+    const S = Sim.S, cost = Sim.costHour();
+    let h = `<div class="facts"><div><b style="color:${ink(Sim.procIndex() + 10)}">${Math.round(Sim.procIndex())}</b>process score of 100</div><div><b>${cost == null ? 'None yet' : '$' + cost.toFixed(2)}</b>cost per agent hour</div><div><b style="color:${ink(S.know)}">${Math.round(S.know)}</b>site knowledge</div><div><b>${Math.round(S.ontime)}%</b>on time for work</div></div>
+      <p class="mute sm">Level 3 is the industry standard. Knowledge grows when people stay, and walks out with them when they leave.</p>`;
+    for (const [k, x] of Object.entries(D.PROCESSES)) {
+      const lv = S.procs[k], on = S.projects.find((j) => j.k === k);
+      h += `<div class="card"><b class="nm">${x.name}</b><p class="mute sm">${x.does} Run by ${D.DEPTS[x.dept].name}.</p><div class="lv"><i class="pips" style="--v:${((lv - 1) / 4 * 100).toFixed(0)}%"></i><span>${LEVEL[Math.max(1, Math.floor(lv + 0.01))]}, <b class="num">${lv.toFixed(1)}</b></span></div>`;
+      if (on) h += `<p class="warn">${D.FIXES[on.how].name} under way, about ${pl(Math.max(1, Math.ceil(on.left)), 'day')} left.</p>${bar((1 - on.left / on.days) * 100, 'var(--deep2)')}`;
+      else if (lv >= 5) h += `<p class="good">Nothing left to improve.</p>`;
+      else {
+        const no = Object.keys(D.FIXES).map((f) => Sim.fixBlock(k, f)), all = no[0] && no.every((n) => n === no[0]) ? no[0] : null;
+        h += `<div class="bids">${Object.entries(D.FIXES).map(([f, y], i) => `<button ${act('fix', k, f)} ${no[i] ? 'disabled' : ''}><b>${y.name}</b><span class="num">${usd(y.cost)}</span><br>${pl(y.days, 'day')}, +${y.gain}</button>`).join('')}</div>${all ? `<p class="mute sm" style="margin-top:6px">${all}.</p>` : ''}`;
+      }
+      h += '</div>';
+    }
+    return h + `<h3>Ways to improve</h3>` + Object.values(D.FIXES).map((y) => `<p style="margin:8px 0"><b>${y.name}.</b> ${y.does}</p>`).join('');
+  }
+
+  /* ---------- career, world and saves ---------- */
+  const fmtG = (f, v) => (v == null ? 'No data' : f === 'usd' ? (Math.abs(v) < 100 && v % 1 ? '$' + v.toFixed(2) : usd(v)) : Math.round(v) + (f === 'pct' ? '%' : ''));
+  const aim = (g) => (g.low && !g.t ? 'Goal: ' : g.low ? 'At most ' : g.fmt === 'num' && g.t === 0 ? '' : 'At least ') + fmtG(g.fmt, g.t);
+  const goalRow = (g) => {
+    const f = g.v == null ? 0 : g.low ? (g.v <= g.t ? 100 : g.t / g.v * 100) : g.t > 0 ? g.v / g.t * 100 : g.ok ? 100 : 0;
+    return `<div style="margin:11px 0"><div class="kv" style="border:0;padding:0 0 3px"><span>${g.name}</span><span class="num ${g.ok ? 'good' : ''}">${fmtG(g.fmt, g.v)}</span></div>${bar(Math.max(0, Math.min(100, f)), g.ok ? '#2c9a6c' : '#d99a1c')}<div class="mute sm">${g.ok ? 'Met. ' : ''}${aim(g)}</div></div>`;
+  };
+  P.career = () => {
+    const C = Sim.S.career; if (!C) return P.goals();
+    const H = Campaign.head(), gs = Campaign.goals(), story = C.kind === 'story', x = story ? Campaign.STORY.chapters[C.chap] : Campaign.MISSIONS[C.id];
+    let h = x ? `<p>${x.text}</p>` : '';
+    if (C.done) h += `<div class="note go"><b>${story ? 'You run the region.' : `Mission complete, ${pl(C.stars, 'star')} of 3.`}</b> You can keep managing this site for as long as you like.</div>`;
+    else {
+      h += `<div class="facts"><div><b class="${H.days < 7 ? 'bad' : ''}">${pl(Math.max(0, H.days), 'day')}</b>until the deadline</div><div><b>${H.met} of ${H.total}</b>goals met</div></div>`;
+      h += `<h3>Goals</h3><p class="mute sm">All of them must be met at the same time.</p>${gs.map(goalRow).join('')}`;
+    }
+    if (story) {
+      h += `<h3>Board confidence: ${Campaign.level(C.stand).toLowerCase()}</h3>${bar(C.stand)}<p class="mute sm">${Math.round(C.stand)} of 100. ${C.done ? '' : `At zero you are fired. Next review in ${pl(Math.max(0, C.next - Sim.S.day), 'day')}.`}</p>`;
+      if (Campaign.siteCards().length > 1) h += `<h3>Your sites</h3><p class="mute sm">Site managers run the ones you are not in. You can move between them at any time.</p>` + Campaign.siteCards().map(siteCard).join('');
+    }
+    if (C.revs.length) h += `<h3>Board reviews</h3>` + [...C.revs].reverse().slice(0, 4).map((r) => `<div class="card"><div class="kv" style="border:0;padding:0"><b>Day ${r.d}</b><span class="num ${r.delta < 0 ? 'bad' : 'good'}">${r.delta > 0 ? '+' : ''}${Math.round(r.delta)} confidence</span></div>${r.rows.map((w) => { const G = Campaign.G[w.g]; return `<div class="kv"><span>${G.name}</span><span class="${w.ok ? 'good' : 'bad'}">${fmtG(G.fmt, w.v)}, target ${fmtG(G.fmt, w.t)}</span></div>`; }).join('')}</div>`).join('');
+    return [H.title, h];
+  };
+  const siteCard = (c) => `<div class="card"><div class="top">${c.i == null ? face({ look: 7, role: 'you' }) : face({ look: c.dep.look, role: 'som', name: c.dep.name })}<div><b>${esc(c.site)}</b><div class="mute sm">${c.i == null ? 'You are here' : `${esc(c.dep.name)}, site manager, skill ${Math.round(c.dep.skill)}`}</div></div></div>
+    <div class="facts"><div><b>${c.hc}</b>staff</div><div><b>${c.sla == null ? 'None yet' : Math.round(c.sla) + '%'}</b>SLA clauses met</div><div><b class="${c.profit < 0 ? 'bad' : ''}">${c.profit == null ? 'None yet' : usd(c.profit)}</b>profit a day</div><div><b class="${c.cash < 0 ? 'bad' : ''}">${short(c.cash)}</b>cash</div></div>
+    ${c.i == null ? '' : `${chips(c.dep)}<button class="btn alt wide" ${act('site', c.i)}>Run this site yourself</button>`}</div>`;
+  P.world = () => {
+    const S = Sim.S, w = S.world, c = D.CLIMATE[w.clim], n = D.CLIMATE[w.next], last = { wait: 'Watching you.', undercut: 'Offering clients lower prices.', pay: 'Raised its starting pay.', poach: 'Calling your best people.' }[w.last];
+    let h = `<h3>Season now</h3><div class="note ${w.clim === 'steady' ? 'go' : ''}"><b>${c.name}.</b> ${c.does}</div>`;
+    h += n ? `<h3>Outlook</h3><div class="note"><b>${n.name}</b> in ${pl(Math.max(1, w.until - S.day), 'day')}. ${n.does}</div>` : `<p class="mute sm">You hear about the next season five days before it starts.</p>`;
+    h += `<h3>The competition</h3><div class="kv"><b>${w.rival}</b><span class="mute">${last || ''}</span></div>${w.under > S.day ? `<p class="mute sm">Your bids are 8 points less likely to win for ${pl(w.under - S.day, 'more day')}.</p>` : ''}`;
+    h += `<h3>News from the floor</h3>` + (S.feed.length ? S.feed.map((f) => `<${f.id && S.staff[f.id] ? `button ${act('page', 'person', f.id)}` : 'div'} class="feed ${f.tone || ''}"><span>${esc(f.text)}</span><small>Day ${f.d}</small></${f.id && S.staff[f.id] ? 'button' : 'div'}>`).join('') : '<p class="mute">Nothing yet. People start to act on their own once the site is running.</p>');
+    return ['Season and news', h];
+  };
+  const slotText = (m) => m.damaged ? '<b>Damaged save</b><small>It cannot be opened, only deleted.</small>' : `<b>${esc(m.site)}, day ${m.day}</b><small>${m.label ? esc(m.label) + '. ' : ''}${short(m.cash)}, ${m.hc} staff</small>`;
+  P.saves = () => {
+    const mode = Sim.S.mode || 'free', cur = Main.slot;
+    return ['Saved games', `<p class="mute">${MODE[mode]} has 10 slots. This game saves itself to slot ${cur + 1}. Copy it to another slot to keep a point you can return to.</p>` + Saves.list(mode).map((m, i) => `<div class="slot"><span class="num">${i + 1}</span><div>${m ? slotText(m) : '<b class="mute">Empty</b>'}</div>${i === cur ? '<span class="mute sm">Playing now</span>' : m ? `<button class="btn risk" ${act('arm', 'copy:' + i)}>${armed === 'copy:' + i ? 'Tap to replace' : 'Replace'}</button>` : `<button class="btn alt" ${act('copy', i)}>Copy here</button>`}</div>`).join('')];
   };
   P.bay = (fi, pi) => {
     const f = Sim.S.floors[fi], p = f?.pods?.[pi];
@@ -288,6 +354,8 @@ const UI = (() => {
     <p>Clients pay for every hour a trained agent spends on their phones. You pay for people, seats and support. Every client signs its own service agreement and checks it each week. Each missed clause costs you part of the bill. Miss them badly and the client leaves.</p>
     <h3>Keeping people</h3>
     <p>Market pay and living costs rise every week. Fall behind and applicants say no, then your best agents leave. Raise pay, add benefits or run activities under People.</p>
+    <h3>People have minds of their own</h3>
+    <p>Everyone has a strength, a weakness and some trust in you. They coach, complain, bring friends or ask for a raise depending on how they feel. Tap the clock to see what they did, the season and what the rival site is up to.</p>
     <h3>Your first two weeks</h3>
     <p>1. Win the first request under Clients.<br>2. Fill the leadership gaps under People.<br>3. Let recruiters and trainers bring in 12 agents.<br>4. Add QA, workforce management and IT under Support.<br>5. Bid for the next client only when you have a free bay.</p>
     <h3>Reading the office</h3>
@@ -295,8 +363,8 @@ const UI = (() => {
     <h3>Settings</h3>
     <button class="opt" ${act('sound')} aria-pressed="${!Sim.S.muted}"><b>Sound: ${Sim.S.muted ? 'off' : 'on'}</b><span>Ringing phones and alerts</span></button>
     <button class="opt" ${act('me')}><b>Your character: ${Sim.S.me === 'm' ? 'man' : 'woman'}</b><span>Tap to change</span></button>
-    <p class="mute sm" style="margin-top:12px">The game saves itself on this device every day.</p>
-    ${risk('restart', 'Start a new site', 'Tap again to erase this site')}`];
+    <p class="mute sm" style="margin-top:12px">The game saves itself on this device every day.${Main.saveOk === false ? ' <b class="bad">The last save failed. Storage may be full, so delete an old slot.</b>' : ''}</p>
+    <button class="btn alt wide" ${act('page', 'saves')}>Saved games</button><button class="btn alt wide" ${act('menu')}>Save and go to the main menu</button>`];
 
   /* ---------- sheet mechanics ---------- */
   function draw() {
@@ -312,7 +380,7 @@ const UI = (() => {
   function open(p, ...a) { stack.length = 0; stack.push({ p, a }); armed = null; draw(); $('sheet-t').focus({ preventScroll: true }); }
   function page(p, ...a) { keep(); stack.push({ p, a }); armed = null; draw(); $('sheet-t').focus({ preventScroll: true }); }
   function close() { stack.length = 0; armed = null; draw(); }
-  function back() { if (!stack.length) return false; stack.pop(); armed = null; draw(); return true; }
+  function back() { if (!$('modal').hidden && bankMode) { home(); return true; } if (!stack.length) return false; stack.pop(); armed = null; draw(); return true; }
   function refresh() { if (stack.length && !down) { keep(); draw(); } }
 
   const A = {
@@ -333,25 +401,32 @@ const UI = (() => {
     borrow: (n) => Sim.borrow(+n), repay: (n) => Sim.repay(+n),
     sound: () => { Sim.S.muted = !Sim.S.muted; },
     arm: (k) => {
-      if (armed !== k) { armed = k; return; }
+      if (armed !== k) { armed = k; if (bankMode) bank(bankMode); return; }
       armed = null; const [w, id] = k.split(':');
       if (w === 'fire') { Sim.dismiss(+id); stack.pop(); } if (w === 'end') { Sim.release(+id); stack.pop(); }
-      if (w === 'restart') { close(); Main.restart(); }
+      if (w === 'copy') copy(id);
+      if (w === 'del') { Saves.clear(bankMode, +id); bank(bankMode); }
     },
     floor: (i) => { close(); View.focus(+i); }, speed: (s) => Main.setSpeed(+s),
-    event: (i) => { Sim.answerEvent(+i); shut(); Sound.play('tap'); },
-    start: () => Main.begin($('in-site').value.trim(), $('in-name').value.trim()), resume: () => Main.resume(),
+    event: (i) => { Sim.answerEvent(+i); shut(); Sound.play('tap'); next(); },
+    ack: () => { Campaign.ack(); shut(); Sound.play('tap'); next(); },
+    fix: (k, how) => { if (Sim.startFix(k, how)) Sound.play('win'); },
+    site: (i) => { close(); Main.switchSite(+i); },
+    copy: (i) => copy(i), menu: () => { close(); Main.title(); },
+    home, bank: (m) => { armed = null; bank(m); }, load: (m, i) => { Main.load(m, +i); },
+    start: (m, id) => { const site = $('in-site')?.value.trim() || '', name = $('in-name')?.value.trim() || ''; if (Main.begin(m, id || null, site, name) === false) bank(m); },
   };
+  function copy(i) { if (Main.copyTo(+i)) toast(`Copied to slot ${+i + 1}.`, 'good'); }
   document.addEventListener('pointerdown', () => { down = true; }, true);
   for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, () => setTimeout(() => { down = false; }, 60), true);
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
     Sound.unlock(); keep();
     A[b.dataset.act](b.dataset.a, b.dataset.b, b.dataset.c);
-    if (Sim.S) { View.sync(); hud(); if (stack.length) draw(); }
+    if (Sim.S && View.playing) { View.sync(); hud(); if (stack.length) draw(); }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT') { if (e.key === 'Enter') A.start(); return; }
+    if (e.target.tagName === 'INPUT') { if (e.key === 'Enter') $('modal').querySelector('[data-act=start]')?.click(); return; }
     if (e.key === 'Escape') back(); if (e.key === ' ' && e.target === document.body) Main.toggle();
   });
 
@@ -372,13 +447,19 @@ const UI = (() => {
     $('h-cash').textContent = short(S.cash); $('h-cash').className = S.cash < 0 ? 'neg' : '';
     const net = last ? last.rev - last.cost : 0; $('h-net').textContent = last ? `${net < 0 ? '' : '+'}${usd(net)} yesterday` : S.site; $('h-net').className = net < 0 ? 'neg' : '';
     $('h-hc').textContent = Sim.headcount(); $('h-rep').textContent = Math.round(S.rep);
-    $('h-time').textContent = hour(S.hour); $('h-day').textContent = `Week ${Math.ceil(S.day / 7)}, day ${S.day}`;
+    $('h-time').textContent = hour(S.hour); $('h-day').innerHTML = `Day ${S.day}<i>${D.CLIMATE[S.world.clim].name}</i>`;
     const b = badges();
     for (const t of $('tabs').children) { const n = b[t.dataset.a], e = t.querySelector('.badge'); e.hidden = !n; e.textContent = n; }
-    const g = Sim.nextGoal(), how = g && (g.id === 'win1' && S.leads.some((l) => l.bid) ? 'Proposal sent. The answer comes tomorrow, so speed time up.' : g.how); $('goal').hidden = !g || !!stack.length || !$('modal').hidden && $('modal').classList.contains('intro');
+    if (S.career) careerCard(S.career); else {
+    const g = Sim.nextGoal(), how = g && (g.id === 'win1' && S.leads.some((l) => l.bid) ? 'Proposal sent. The answer comes tomorrow, so speed time up.' : g.how); $('goal').hidden = !g || !!stack.length; $('goal').dataset.a = 'goals';
     if (g) $('goal').innerHTML = `<b>${g.t}</b><span>${how}</span><i>${usd(g.r)}</i>`;
+    }
     const k = S.floors.map((f) => (f.build > 0 ? 'b' : 'o')).join('') + View.currentFloor();
     if (k !== liftKey) { liftKey = k; $('lift').innerHTML = S.floors.map((f, i) => `<button ${act('floor', i)} aria-label="Go to floor ${f.n}" class="${f.build > 0 ? 'busy' : ''}" aria-current="${i === View.currentFloor()}">${f.n}</button>`).join(''); const cur = $('lift').querySelector('[aria-current=true]'); if (cur) $('lift').scrollTop = cur.offsetTop - 100; }
+  }
+  function careerCard(C) {
+    const H = Campaign.head(), b = $('goal'); b.hidden = !!stack.length; b.dataset.a = 'career';
+    b.innerHTML = `<b>${H.title}</b><span>${C.done ? 'Complete. Keep going if you like.' : `${H.met} of ${H.total} goals met, ${pl(Math.max(0, H.days), 'day')} left`}</span><i class="${C.kind === 'story' && C.stand < 35 ? 'bad' : ''}">${C.kind === 'story' ? `<small>Board</small>${Math.round(C.stand)}` : ''}</i>`;
   }
   function speedUI(s) {
     $('speed').innerHTML = [[0, '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>', 'Pause'], [1, '1×', 'Normal speed'], [3, '3×', 'Fast'], [8, '8×', 'Fastest']].map(([v, t, l]) => `<button ${act('speed', v)} aria-label="${l}" aria-pressed="${v === s}">${t}</button>`).join('');
@@ -392,32 +473,68 @@ const UI = (() => {
   /* ---------- dialogs ---------- */
   /* everything behind an open dialog is out of reach for keyboard and screen readers */
   const block = (on) => { for (const i of ['hud', 'tabs', 'lift', 'goal', 'sheet', 'stage']) $(i).inert = on; };
-  const shut = () => { $('modal').hidden = true; block(false); };
+  const shut = () => { $('modal').hidden = true; bankMode = null; block(false); };
   function modal(html, cls = '') { const m = $('modal'); m.className = cls; m.innerHTML = `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-t">${html}</div>`; m.hidden = false; block(true); m.querySelector('h2').focus({ preventScroll: true }); }
-  function effects(fx) {
+  function effects(fx, who) {
     const out = [], c = Sim.fxCash(fx), s = (n) => (n > 0 ? '+' : '') + n;
     if (c) out.push(`Costs ${usd(-c)}`);
     if (fx.eng) out.push(`engagement ${s(fx.eng)}`); if (fx.mkt) out.push(`market pay up ${Math.round(fx.mkt * 100)}%`); if (fx.col) out.push(`cost of living up ${Math.round(fx.col * 100)}%`);
     if (fx.morale) out.push(`morale ${s(fx.morale)}`); if (fx.rel) out.push(`client relations ${s(fx.rel)}`); if (fx.rep) out.push(`reputation ${s(fx.rep)}`);
     if (fx.absent) out.push(`${Math.round(fx.absent * 100)}% more absences tomorrow`); if (fx.outage) out.push(`phones down ${pl(fx.outage, 'hour')}`);
-    if (fx.quit) out.push('some agents leave'); if (fx.skill) out.push('agents learn from it'); if (fx.wear) out.push('cleaner floors');
+    if (fx.quit) out.push('some agents leave'); if (fx.skill) out.push(who ? `skill +${fx.skill}` : 'agents learn from it'); if (fx.wear) out.push(fx.wear < 0 ? 'cleaner floors' : 'more wear on the floors');
+    if (who) {
+      const n = who.name.split(' ')[0];
+      if (fx.raise) out.push(`${usd(Sim.payOf(who) * fx.raise)} more a day in pay`);
+      if (fx.leave) out.push(`${n} leaves`); if (fx.stay) out.push(`${pct(fx.stay)} chance ${n} stays`);
+      if (fx.trust) out.push(`trust ${s(fx.trust)}`); if (fx.mor) out.push(`their morale ${s(fx.mor)}`);
+      if (fx.other) out.push(`trust of the other person ${s(fx.other)}`); if (fx.team) out.push(`team morale ${s(fx.team)}`);
+      if (fx.away) out.push(`away ${pl(fx.away, 'day')}`); if (fx.dev) out.push('on a development plan');
+      if (fx.proc) out.push(`weakest process up ${fx.proc} of a level`);
+    }
     const t = out.join(', ') || 'No cost, no effect'; return t[0].toUpperCase() + t.slice(1);
   }
   function event(e) {
-    modal(`<h2 id="dlg-t" tabindex="-1">${e.title}</h2><p>${e.text}</p>${e.opts.map((o, i) => `<button class="opt" ${act('event', i)}><b>${o.t}</b><span>${effects(o.fx)}</span></button>`).join('')}`);
+    const p = e.who, tags = p ? `<div class="top" style="margin-bottom:10px">${face(p)}<div><b>${roleOf(p)}</b><div class="mute sm">Skill ${Math.round(p.skill)}, morale ${Math.round(p.morale)}, trust ${Math.round(p.trust)}</div>${chips(p)}</div></div>` : '';
+    modal(`<h2 id="dlg-t" tabindex="-1">${esc(e.title)}</h2>${tags}<p>${esc(e.text)}</p>${e.opts.map((o, i) => `<button class="opt" ${act('event', i)}><b>${esc(o.t)}</b><span>${effects(o.fx, p)}</span></button>`).join('')}`);
   }
+  function card(c) { modal(`<h2 id="dlg-t" tabindex="-1" class="${c.tone || ''}">${esc(c.title)}</h2>${String(c.text).split('\n').map((t) => `<p>${esc(t)}</p>`).join('')}<button class="btn hot wide" ${act('ack')}>${esc(c.btn || 'Continue')}</button>`); }
+  /* one dialog at a time: incidents first, then letters from the board */
+  function next() {
+    const S = Sim.S; if (!S || !View.playing || S.over || !$('modal').hidden) return;
+    const e = S.event && Sim.currentEvent(), c = S.career?.inbox[0];
+    if (e) event(e); else if (c) card(c);
+  }
+  const ENDS = {
+    cash: ['The board has closed the site', 'Twelve days in the red was enough.'],
+    fired: ['You have been let go', 'The board lost confidence in you. Security has your badge and a box for your desk.'],
+    deadline: ['Time ran out', 'The deadline passed before every goal was met, and head office has ended your contract.'],
+    accounts: ['The accounts are gone', 'Too many clients walked away. There is no site left to save.'],
+  };
   function over() {
-    const S = Sim.S;
-    modal(`<h2 id="dlg-t" tabindex="-1">The board has closed ${esc(S.site)}</h2><p>Twelve days in the red was enough. You lasted ${S.day} days, met ${S.goals.length} goals and employed ${Sim.headcount()} people at the end.</p><button class="btn hot wide" ${act('start0')}>Start a new site</button>`);
+    const S = Sim.S, [t, why] = ENDS[S.ended] || ENDS.cash;
+    modal(`<h2 id="dlg-t" tabindex="-1">${t}</h2><p>${why} You ran ${esc(S.site)} for ${pl(S.day, 'day')} and employed ${pl(Sim.headcount(), 'person').replace('persons', 'people')} at the end.</p><p class="mute sm" style="margin-top:8px">The running slot has been cleared. Copies you made in other slots are still there.</p><button class="btn hot wide" ${act('menu0')}>Back to the main menu</button>`);
   }
-  A.start0 = () => Main.restart();
-  function intro(saved) {
-    modal(`<h2 id="dlg-t" tabindex="-1">Site Director</h2><p>Run a call center from one floor of phones to a full tower. Win clients, hire the people, keep the lines answered.</p>
-      ${saved ? `<button class="btn hot wide" ${act('resume')}>Continue ${esc(saved.site)}, day ${saved.day}</button>` : ''}
-      <label for="in-site">Site name</label><input id="in-site" maxlength="18" value="Harbor One" autocomplete="off"><label for="in-name">Your name</label><input id="in-name" maxlength="22" placeholder="Director" autocomplete="off">
-      <button class="btn ${saved ? 'alt' : 'hot'} wide" ${act('start')}>${saved ? 'Open a new site, replacing the saved one' : 'Open the site'}</button>`, 'intro');
+  A.menu0 = () => Main.title();
+  const MODES = [['free', 'Open one floor and build your own tower at your own pace.'], ['story', 'A new director, a new site and two accounts. Rise to regional director or get fired.'], ['mission', 'Save a failing site, fix its processes or stop people from leaving.']];
+  function home() {
+    $('toasts').innerHTML = '';
+    const L = Saves.last();
+    modal(`<h2 id="dlg-t" tabindex="-1">Site Director</h2><p>Run a call center. Win clients, hire the people, keep the lines answered.</p>
+      ${L ? `<button class="btn hot wide" ${act('load', L.mode, L.i)}>Continue ${esc(L.meta.site)}, day ${L.meta.day}<small>${MODE[L.mode]}${L.meta.label ? ', ' + esc(L.meta.label) : ''}</small></button>` : ''}
+      ${MODES.map(([k, d]) => { const n = Saves.list(k).filter(Boolean).length; return `<button class="opt" ${act('bank', k)}><b>${MODE[k]}</b><span>${d}</span>${n ? `<span>${n} of 10 slots used</span>` : ''}</button>`; }).join('')}`, 'intro');
+  }
+  const stars = (n) => `<span class="stars" role="img" aria-label="${n} of 3 stars">${[0, 1, 2].map((i) => `<svg viewBox="0 0 24 24" class="${i < n ? 'on' : ''}"><path d="M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.8z"/></svg>`).join('')}</span>`;
+  function bank(m) {
+    const list = Saves.list(m), full = Saves.free(m) < 0, y = $('modal').querySelector('.dialog')?.scrollTop || 0, same = bankMode === m;
+    const names = `<label for="in-site">Site name</label><input id="in-site" maxlength="18" value="${esc($('in-site')?.value ?? 'Harbor One')}" autocomplete="off"><label for="in-name">Your name</label><input id="in-name" maxlength="22" placeholder="Director" value="${esc($('in-name')?.value ?? '')}" autocomplete="off">`;
+    let h = `<div class="head"><button class="icon back" ${act('home')} aria-label="Back to the main menu"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="dlg-t" tabindex="-1">${MODE[m]}</h2></div>`;
+    if (full) h += `<div class="note">All 10 slots are full. Delete one below to start a new game.</div>`;
+    if (m === 'mission') h += names + '<div style="height:14px"></div>' + Object.entries(Campaign.MISSIONS).map(([k, x]) => { const best = Saves.record(k); return `<div class="card"><div class="top"><div><b>${x.name}</b><div class="mute sm">${x.text} You have ${x.days} days.</div></div>${stars(best?.stars || 0)}</div>${best ? `<p class="mute sm">Best: finished on day ${best.day}.</p>` : ''}<button class="btn hot wide" ${act('start', 'mission', k)} ${full ? 'disabled' : ''}>Take the job</button></div>`; }).join('');
+    else h += (m === 'story' ? `<p>${Campaign.STORY.text}</p>` : '<p>No deadlines and no board reviews. Head office pays a grant for each goal you reach.</p>') + names + `<button class="btn hot wide" ${act('start', m)} ${full ? 'disabled' : ''}>${m === 'story' ? 'Start the story' : 'Open the site'}</button>`;
+    h += `<h3>Saved games, ${list.filter(Boolean).length} of 10</h3>` + list.map((s, i) => (s ? `<div class="slot"><span class="num">${i + 1}</span><button class="go" ${s.damaged ? 'disabled' : ''} ${act('load', m, i)} aria-label="Load slot ${i + 1}: ${esc(s.site)}, day ${s.day}">${slotText(s)}</button><button class="btn risk" ${act('arm', 'del:' + i)} aria-label="Delete slot ${i + 1}">${armed === 'del:' + i ? 'Sure?' : 'Delete'}</button></div>` : `<div class="slot"><span class="num">${i + 1}</span><div class="mute">Empty</div></div>`)).join('');
+    modal(h, 'intro bank'); bankMode = m; if (same) { $('modal').querySelector('.dialog').scrollTop = y; if (armed) $('modal').querySelector(`[data-a="${armed}"]`)?.focus({ preventScroll: true }); }
   }
   function shell(on) { for (const i of ['hud', 'tabs', 'lift']) $(i).hidden = !on; if (!on) $('goal').hidden = true; }
   $('tabs').innerHTML = TABS.map(([k, t]) => `<button ${act('open', k)}><svg viewBox="0 0 24 24">${ICON[k]}</svg>${t}<span class="badge" hidden></span></button>`).join('');
-  return { open, page, close, back, refresh, hud, toast, event, over, intro, shell, speedUI, get isOpen() { return stack.length > 0; }, closeModal: shut };
+  return { open, page, close, back, refresh, hud, toast, event, next, over, home, bank, shell, speedUI, get isOpen() { return stack.length > 0; }, closeModal: shut, get modalOpen() { return !$('modal').hidden; } };
 })();

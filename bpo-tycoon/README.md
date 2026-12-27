@@ -9,7 +9,10 @@ No permissions, network access or third-party libraries. Open `index.html` in a 
 | File | Holds |
 | --- | --- |
 | `data.js` | Clients and their SLAs, industries, roles, departments, labour market, benefits, activities, upgrades, incidents, goals. Tune the game here. |
+| `ai.js` | The AI engine: characters and what they choose to do, seasons, incidents, the rival, deputies. Rules on the device, no cloud model. |
 | `sim.js` | Rules and state, no graphics. One tick is one hour. |
+| `campaign.js` | Story chapters, missions, board reviews, other sites. |
+| `saves.js` | Ten save slots for each mode, in the app's local storage. |
 | `view.js` | Animated building: floor plans, characters, pathfinding, camera. |
 | `art/` | Pre-rendered 3D sprites, floors, city and sky. Generated, see below. |
 | `ui.js`, `style.css` | Top bar, sheets, dialogs. |
@@ -17,7 +20,7 @@ No permissions, network access or third-party libraries. Open `index.html` in a 
 
 ## Build
 
-Saves from version 1.0 are upgraded on load (`upgradeSave` in `sim.js`, fixture `tests/save-1.0.json`).
+Saves from earlier versions are upgraded on load (`upgradeSave` in `sim.js`, fixture `tests/save-1.0.json`).
 
 Needs JDK 17 or newer, Gradle 8.9+ and Android SDK platform 35 (`local.properties` with `sdk.dir=...`).
 
@@ -28,6 +31,8 @@ A Play Store release also needs your own signing key and `gradle bundleRelease`.
 ## Test
 
     node tests/bot.cjs 200 5     # headless autoplay: checks state invariants and balance
+    node tests/ai.cjs            # the AI engine: decisions, seasons, processes, deputies, old saves
+    node tests/campaign.cjs      # plays the story and every mission, well and badly
     node tests/ui.cjs            # plays the opening through the interface (needs Playwright)
 
 ## Art

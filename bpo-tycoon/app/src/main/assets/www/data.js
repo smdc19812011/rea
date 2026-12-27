@@ -256,14 +256,30 @@ D.GOALS = [
   { id: 'sla', t: 'Pass a weekly business review', how: 'Meet every target on a client scorecard.', r: 5000 },
   { id: 'acc2', t: 'Run 2 accounts at once', how: 'Win another request on the Clients tab.', r: 6000 },
   { id: 'night', t: 'Run a night shift', how: 'Win a client that needs a night team.', r: 6000 },
-  { id: 'floor2', t: 'Open a second operations floor', how: 'Use the elevator panel and choose Build.', r: 8000 },
+  { id: 'floor2', t: 'Open a second operations floor', how: 'Open Site and lease the next floor.', r: 8000 },
   { id: 'hc100', t: 'Employ 100 people', how: 'More teams, more support staff.', r: 10000 },
   { id: 'eng65', t: 'Reach engagement 65 with 50 staff', how: 'Open People, then Culture. Activities, career paths and good leaders help.', r: 8000 },
   { id: 'cert', t: 'Earn a certification', how: 'Open Site, then Upgrades.', r: 8000 },
   { id: 'rep50', t: 'Reach reputation 50', how: 'Pass reviews and handle incidents well.', r: 12000 },
   { id: 'keep', t: 'Hold 90-day retention at 80% with 100 staff', how: 'Open People, then Pay. Stay close to market pay.', r: 15000 },
   { id: 'acc5', t: 'Run 5 accounts', how: 'Banking, insurance and healthcare pay best.', r: 20000 },
-  { id: 'floor5', t: 'Operate 5 operations floors', how: 'Keep building.', r: 30000 },
+  { id: 'floor5', t: 'Operate 5 operations floors', how: 'Keep leasing.', r: 30000 },
   { id: 'hc300', t: 'Employ 300 people', how: 'You are now a mega-site.', r: 50000 },
 ];
+
+/* how well the site is run: level 1 to 5, 3 is normal. Each process belongs to a department. */
+D.PROCESSES = {
+  hire: { name: 'Hiring steps', dept: 'rec', does: 'How fast applicants move from the door to an offer.' },
+  sched: { name: 'Scheduling', dept: 'wfm', does: 'Output, late arrivals and absences.' },
+  kb: { name: 'Knowledge base', dept: 'trn', does: 'What the site remembers when people leave.' },
+  flow: { name: 'Call steps', dept: 'qa', does: 'Handle time and output on every call.' },
+  ticket: { name: 'System support', dept: 'it', does: 'Output lost to slow and broken tools.' },
+  pay: { name: 'Billing and payroll', dept: 'fin', does: 'Hours billed correctly, pay on time.' },
+  coach: { name: 'Coaching routine', dept: 'hr', does: 'Engagement and how fast people learn.' },
+};
+D.FIXES = {
+  quick: { name: 'Quick fix', cost: 1500, days: 5, gain: 1, slip: 0.35, does: 'Cheap and fast. One in three slips back within a month.' },
+  lean: { name: 'Improvement project', cost: 4500, days: 12, gain: 1, does: 'The people who do the work redesign it. It lasts, and engagement goes up.' },
+  auto: { name: 'Automate it', cost: 14000, days: 18, gain: 2, does: 'New tools do the dull parts. Two levels at once.' },
+};
 if (typeof globalThis !== 'undefined') globalThis.D = D;

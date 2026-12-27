@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Site Director</title>
-<meta name="claude:search" content="Site Director is a call center (BPO) management game. The player runs a site: wins client accounts, hires supervisors, managers and agents, staffs support departments and builds new office floors. An animated isometric office tower shows agents taking calls, day and night. A tycoon or business simulation game.">
+<meta name="claude:search" content="Site Director is a call center (BPO) management game. The player runs a site: wins client accounts, hires supervisors, managers and agents, staffs support departments and builds new office floors. Free play, a story that climbs to regional director, and rescue missions. An animated isometric office tower shows agents taking calls, day and night. A tycoon or business simulation game.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#063b45">
 <link rel="stylesheet" href="style.css">
@@ -19,7 +19,7 @@
     <button class="icon" data-act="open" data-a="help" aria-label="Help and settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
   </div>
   <div class="row">
-    <div class="clock"><b id="h-time"></b><span id="h-day"></span></div>
+    <button class="clock" data-act="open" data-a="world" aria-label="Season and news"><b id="h-time"></b><span id="h-day"></span></button>
     <div class="speed" role="group" aria-label="Game speed" id="speed"></div>
   </div>
 </header>
@@ -37,9 +37,12 @@
 <div id="modal" hidden></div>
 
 <script src="data.js"></script>
+<script src="ai.js"></script>
 <script src="sim.js"></script>
+<script src="campaign.js"></script>
 <script src="art/art.js"></script>
 <script src="view.js"></script>
+<script src="saves.js"></script>
 <script src="ui.js"></script>
 <script src="main.js"></script>
 <script>

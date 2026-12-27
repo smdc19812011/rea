@@ -4,7 +4,7 @@ const W = path.join(__dirname, '../app/src/main/assets/www');
 const days = +process.argv[2] || 200, seeds = +process.argv[3] || 6, first = +process.argv[4] || 1;
 function engine() {
   const ctx = vm.createContext({ console, Math, JSON });
-  for (const f of ['data.js', 'sim.js']) vm.runInContext(fs.readFileSync(path.join(W, f), 'utf8'), ctx);
+  for (const f of ['data.js', 'ai.js', 'sim.js']) vm.runInContext(fs.readFileSync(path.join(W, f), 'utf8'), ctx);
   return { Sim: ctx.Sim, D: ctx.D };
 }
 function invariants(Sim, D) {
@@ -17,14 +17,14 @@ function invariants(Sim, D) {
     assert(Sim.contract(t.c));
   }
   S.floors.forEach((f) => f.pods.forEach((p) => ['day', 'night'].forEach((s) => p[s] && assert(Sim.team(p[s])))));
-  for (const p of Sim.staff()) { assert(p.eng >= 0 && p.eng <= 100 && p.morale >= 0 && p.morale <= 100 && p.skill >= 0 && p.skill <= 100); if (p.team) assert(Sim.team(p.team)); }
+  for (const p of Sim.staff()) { assert(D.PROS[p.pro] && D.CONS[p.con] && p.trust >= 0 && p.trust <= 100); assert(p.eng >= 0 && p.eng <= 100 && p.morale >= 0 && p.morale <= 100 && p.skill >= 0 && p.skill <= 100); if (p.team) assert(Sim.team(p.team)); }
 }
 function play(seed, bot) {
   const { Sim, D } = engine();
   let S = Sim.newGame({ seed });
   const rows = [];
   while (S.day <= days && !S.over) {
-    if (S.event) Sim.answerEvent(bot !== 'lazy' ? 0 : D.EVENTS.find((e) => e.id === S.event).opts.length - 1);
+    if (S.event) Sim.answerEvent(bot !== 'lazy' ? 0 : Sim.currentEvent().opts.length - 1);
     if (S.hour === 8) {
       invariants(Sim, D);
       if (bot !== 'lazy') {
@@ -50,7 +50,7 @@ function play(seed, bot) {
     Sim.tick();
     if (S.hour === 0 && S.day % 25 === 0) {
       const before = Sim.save(); S = Sim.load(before); assert.equal(Sim.save().length, before.length);
-      rows.push(`d${S.day} $${Math.round(S.cash / 1000)}k rep${S.rep.toFixed(0)} hc${Sim.headcount()} acc${S.contracts.length} fl${S.floors.length} mor${(Sim.staff().reduce((a, p) => a + p.morale, 0) / Sim.headcount()).toFixed(0)} eng${Sim.average('eng').toFixed(0)} keep${(Sim.retention() * 100).toFixed(0)} attr${(S.attr * 3000).toFixed(0)} mkt${S.mkt.wage.toFixed(2)} ` + S.contracts.slice(0, 4).map((c) => `${c.sl.toFixed(0)}/${c.csat.toFixed(0)}/${c.qa.toFixed(0)}r${c.rel.toFixed(0)}`).join(' '));
+      rows.push(`d${S.day} $${Math.round(S.cash / 1000)}k rep${S.rep.toFixed(0)} hc${Sim.headcount()} acc${S.contracts.length} fl${S.floors.length} mor${(Sim.staff().reduce((a, p) => a + p.morale, 0) / Sim.headcount()).toFixed(0)} eng${Sim.average('eng').toFixed(0)} ont${S.ontime.toFixed(0)} know${S.know.toFixed(0)} ${S.world.clim} keep${(Sim.retention() * 100).toFixed(0)} attr${(S.attr * 3000).toFixed(0)} mkt${S.mkt.wage.toFixed(2)} ` + S.contracts.slice(0, 4).map((c) => `${c.sl.toFixed(0)}/${c.csat.toFixed(0)}/${c.qa.toFixed(0)}r${c.rel.toFixed(0)}`).join(' '));
     }
   }
   console.log(`\nseed ${seed} ${bot}: ${S.over ? 'BANKRUPT day ' + S.day : 'alive'}; goals ${S.goals.length}/${D.GOALS.length}`);

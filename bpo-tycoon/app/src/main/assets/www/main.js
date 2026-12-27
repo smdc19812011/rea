@@ -18,16 +18,26 @@ const Sound = (() => {
 })();
 
 const Main = (() => {
-  const KEY = 'site-director-save', HOUR_MS = 2200;
-  let speed = 0, prev = 1, acc = 0, last = performance.now(), playing = false;
-  const store = {
-    get() { try { return localStorage.getItem(KEY); } catch { return null; } },
-    set(v) { try { localStorage.setItem(KEY, v); return true; } catch { return false; } },
-    clear() { try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ } },
-  };
+  const HOUR_MS = 2200;
+  let speed = 0, prev = 1, acc = 0, last = performance.now(), playing = false, mode = 'free', slot = -1, saveOk = true;
   function setSpeed(s) { if (speed) prev = speed; speed = s; View.setSpeed(s); UI.speedUI(s); }
-  const busy = () => Sim.S.event || Sim.S.over;
-  function save() { if (playing && !Sim.S.over) store.set(Sim.save()); }
+  const busy = () => Sim.S.event || Sim.S.over || UI.modalOpen;
+
+  /* ---------- saving ---------- */
+  const summary = () => { const S = Sim.S; return { mode, site: S.site, director: S.director, day: S.day, cash: Math.round(S.cash), hc: Sim.headcount(), label: S.career ? Campaign.head().title : Sim.title(), at: Date.now() }; };
+  function save() {
+    if (!playing || Sim.S.over || slot < 0) return false;
+    const ok = Saves.write(mode, slot, summary(), Sim.save());
+    if (!ok && saveOk) UI.toast('This game could not be saved. Storage is full, so delete an old save.', 'bad');
+    return (saveOk = ok);
+  }
+  function copyTo(i) {
+    if (!playing || Sim.S.over) return false;
+    if (i === slot) return save();
+    const ok = Saves.write(mode, i, summary(), Sim.save());
+    if (!ok) UI.toast('The copy was not saved. Storage is full, so delete an old save.', 'bad');
+    return ok;
+  }
 
   function loop() {
     const t = performance.now(), dt = Math.min(250, t - last); last = t;
@@ -43,10 +53,17 @@ const Main = (() => {
     if (type === 'log') { UI.toast(x.text, x.tone, x.go); if (x.tone === 'bad') Sound.play('bad'); }
     if (type === 'party') View.party(x.gain > 0);
     if (type === 'goal') Sound.play('win', 0.07);
+    if (type === 'act') { if (x.bub) View.bubble(x.id, x.bub); if (x.text && x.tone === 'warn' && speed === 1) UI.toast(x.text, 'warn', 'world'); }
+    if (type === 'climate') { UI.toast(`${x.name}. ${x.does}`, 'warn', 'world'); if (x === D.CLIMATE.storm) View.storm(26); }
     if (type === 'hour') { View.sync(); UI.hud(); if (Sim.S.hour % 3 === 0 || speed === 1) UI.refresh(); if (speed === 1 && Sim.S.contracts.some((c) => c.isLive) && Math.random() < 0.3) Sound.play('ring', 0.012); }
     if (type === 'day') save();
-    if (type === 'event') { if (x.id === 'typhoon') View.storm(26); UI.event(x); UI.hud(); Sound.play('alert'); }
-    if (type === 'over') { store.clear(); UI.close(); UI.over(); Sound.play('bad', 0.08); }
+    if (type === 'event') { if (x.id === 'typhoon') View.storm(26); UI.next(); UI.hud(); Sound.play('alert'); }
+    if (type === 'brief') {
+      UI.next(); Sound.play(x.tone === 'good' ? 'win' : 'alert', 0.07);
+    }
+    if (type === 'won') Saves.setRecord(x.id, x);
+    /* a lost game empties its own slot; copies in other slots stay */
+    if (type === 'over') { if (slot >= 0) Saves.clear(mode, slot); slot = -1; UI.close(); UI.over(); Sound.play('bad', 0.08); }
   });
   View.onPick((p) => {
     if (!playing) return;
@@ -59,20 +76,36 @@ const Main = (() => {
   });
   View.onFloor(() => { if (playing) UI.hud(); });
 
-  function enter() {
-    playing = View.playing = true; UI.closeModal(); UI.shell(true); acc = 0;
-    View.setSafe({ top: 112, bottom: 150 }); View.start(); setSpeed(1); UI.hud();
-    if (Sim.S.event) UI.event(D.EVENTS.find((e) => e.id === Sim.S.event));
+  function enter(m, i) {
+    mode = m; slot = i; saveOk = true;
+    playing = View.playing = true; UI.close(); UI.closeModal(); UI.shell(true); acc = 0;
+    View.setSafe({ top: 112, bottom: 150 }); View.start(); setSpeed(1); UI.hud(); UI.next();
   }
-  function begin(site, name) { Sim.newGame({ site: site || 'Harbor One', director: name || 'Director' }); enter(); save(); UI.toast('Your first client is waiting. Open Clients.', 'good', 'clients'); }
-  function resume() { try { Sim.load(store.get()); enter(); } catch { store.clear(); title(); } }
+  /* every new game takes the first empty slot of its mode; false means the bank is full */
+  function begin(m, id, site, name) {
+    const i = Saves.free(m), o = { site: site || 'Harbor One', director: name || 'Director', seed: (Math.random() * 1e9) | 0 };
+    if (i < 0) return false;
+    playing = false; /* setting up a site is not news */
+    if (m === 'free') Sim.newGame(o); else Campaign.begin(m, id, o);
+    enter(m, i); save();
+    if (m === 'free') UI.toast('Your first client is waiting. Open Clients.', 'good', 'clients');
+    return true;
+  }
+  function load(m, i) {
+    const was = playing; playing = false;
+    try { Sim.load(Saves.read(m, i)); } catch { playing = was; UI.toast('This save cannot be read. You can delete it.', 'bad'); return false; }
+    enter(m, i); return true;
+  }
+  function switchSite(i) {
+    const s = speed; Campaign.switchTo(i);
+    acc = 0; UI.close(); View.start(); View.setSpeed(s); UI.hud(); save(); UI.next();
+  }
 
-  /* the title screen shows a busy demo site behind the form */
+  /* the home screen shows a busy demo site behind the menu; the demo never touches a save */
   function title() {
-    playing = View.playing = false; UI.close(); UI.shell(false);
-    let saved = null; try { saved = JSON.parse(store.get()); } catch { store.clear(); }
+    save(); playing = View.playing = false; slot = -1; UI.close(); UI.shell(false);
     quiet = true; demo(); quiet = false;
-    View.setSafe({ top: 10, bottom: Math.min(420, innerHeight * 0.52) }); View.start(); View.setSpeed(1); UI.intro(saved && saved.v === 1 ? saved : null);
+    View.setSafe({ top: 10, bottom: Math.min(420, innerHeight * 0.52) }); View.start(); View.setSpeed(1); UI.home();
   }
   function demo() {
     const S = Sim.newGame({ seed: 4242 }); S.cash = 1e6; S.policy.src = 3; S.policy.trn = 0;
@@ -87,8 +120,8 @@ const Main = (() => {
   document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); Sound.suspend(); } last = performance.now(); });
   addEventListener('pagehide', save);
   /* called by the Android back button; true means the game used it */
-  window.onAndroidBack = () => { const used = UI.back(); if (Sim.S) UI.hud(); return used; };
+  window.onAndroidBack = () => { const used = UI.back(); if (playing) UI.hud(); return used; };
 
-  return { progress: () => (playing ? acc / HOUR_MS : 0), setSpeed, toggle: () => setSpeed(speed ? 0 : prev), begin, resume, restart: () => { store.clear(); title(); }, title, save };
+  return { progress: () => (playing ? acc / HOUR_MS : 0), setSpeed, toggle: () => setSpeed(speed ? 0 : prev), begin, load, copyTo, switchSite, title, save, get slot() { return slot; }, get saveOk() { return saveOk; } };
 })();
 Main.title();

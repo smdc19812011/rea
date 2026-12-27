@@ -1,8 +1,9 @@
 /* Game engine: pure state and rules, no DOM. One tick = one hour. */
 const Sim = (() => {
   let S = null;
+  let quiet = 0; /* above 0 while another site is being simulated */
   const listeners = [];
-  const emit = (type, data) => listeners.forEach((f) => f(type, data));
+  const emit = (type, data) => { if (!quiet) listeners.forEach((f) => f(type, data)); };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
   /* seeded RNG kept in state so saves are reproducible */
@@ -42,9 +43,9 @@ const Sim = (() => {
     const p = {
       id: S.nextId++, name: pick(D.NAMES.first) + ' ' + pick(D.NAMES.last), role,
       skill: Math.round(rr(38, 60)), morale: Math.round(rr(60, 75)), look: ri(0, 23),
-      eng: Math.round(rr(48, 60)), since: S.day, trait: null, ask: 1, dept: null, team: null, c: null, st: 'active', out: 0, ...o,
+      eng: Math.round(rr(48, 60)), since: S.day, trait: null, ask: 1, dept: null, team: null, c: null, st: 'active', out: 0, late: 0, ...o,
     };
-    return p;
+    return AI.character(p, ri(0, 1e6));
   }
   function add(p) { S.staff[p.id] = p; return p; }
   function unassign(p) {
@@ -60,6 +61,12 @@ const Sim = (() => {
     p.team = null; p.c = null;
   }
   function remove(p) { unassign(p); delete S.staff[p.id]; emit('left', p.id); }
+  function quit(p, why) {
+    S.exits.push({ d: S.day, why }); S.leftTotal++;
+    /* what they knew leaves with them */
+    if (p.role === 'agent') S.know = clamp(S.know - 45 * Math.min(1, (S.day - p.since) / 60) / Math.max(20, byRole('agent').length), 0, 100);
+    remove(p);
+  }
   function payOf(p) {
     let v = basePay(p);
     if (shiftOf(p) === 'night') v *= 1 + policy('nd').mult;
@@ -82,7 +89,7 @@ const Sim = (() => {
     if (S.payBase.day !== S.day) S.payBase = { day: S.day, ...{ agent: S.pay.agent, lead: S.pay.lead, dept: S.pay.dept, [group]: old }, felt: {} };
     const felt = Math.max(-20, Math.min(8, (next - S.payBase[group]) * (next < S.payBase[group] ? 110 : 40))), d = felt - (S.payBase.felt[group] || 0);
     S.payBase.felt[group] = felt;
-    for (const p of staff()) if (groupOf(p.role) === group) { p.morale = clamp(p.morale + d, 0, 100); p.eng = clamp(p.eng + d * 0.5, 0, 100); }
+    for (const p of staff()) if (groupOf(p.role) === group) { p.trust = clamp(p.trust + d * 0.6, 0, 100); p.morale = clamp(p.morale + d, 0, 100); p.eng = clamp(p.eng + d * 0.5, 0, 100); }
     return !!role;
   }
   function shiftOf(p) {
@@ -96,7 +103,8 @@ const Sim = (() => {
   function inShift(shift, h) {
     return shift === 'day' ? h >= 8 && h < 17 : h >= 20 || h < 5;
   }
-  function onSite(p, h = S.hour) { return !p.out && inShift(p.st === 'training' ? 'day' : shiftOf(p), h); }
+  /* late people miss the first hour of their shift */
+  function onSite(p, h = S.hour) { const s = p.st === 'training' ? 'day' : shiftOf(p); return !p.out && inShift(s, h) && !(p.late && h === D.SHIFTS[s].from); }
 
   /* leadership chairs that should exist right now */
   function slots() {
@@ -228,7 +236,7 @@ const Sim = (() => {
     if (n >= D.MAX_OPS_FLOORS || S.cash < cost || S.floors.some((f) => f.build > 0)) return false;
     money('capex', -cost);
     S.floors.push({ n: S.floors.length + 1, kind: 'ops', wear: 0, build: 6, pods: [0, 1, 2].map(() => ({ fit: false, day: null, night: null })) });
-    log(`Construction starts on floor ${S.floors.length}.`, '', 'site');
+    log(`Lease signed. Builders start on floor ${S.floors.length}.`, '', 'site');
     emit('floors');
     return true;
   }
@@ -276,12 +284,12 @@ const Sim = (() => {
   }
 
   /* ---------- sales ---------- */
-  function makeLead(first) {
+  function makeLead(first, want) {
     const pool = Object.keys(D.INDUSTRIES).filter((k) => {
       const c = D.INDUSTRIES[k].cert;
       return !c || has(c) || (S.rep > 28 && rnd() < 0.4);
     });
-    const ind = first ? 'telco' : pick(pool);
+    const ind = want?.ind || (first ? 'telco' : pick(pool));
     const I = D.INDUSTRIES[ind];
     const used = new Set([...S.contracts, ...S.leads].map((x) => x.name));
     const names = D.CLIENTS[ind].filter((n) => !used.has(n));
@@ -292,12 +300,13 @@ const Sim = (() => {
     if (mode === 'day') day = size;
     else if (mode === 'night') night = size;
     else { day = Math.ceil(size / 2); night = Math.max(1, Math.floor(size / 2)); }
+    if (want) { day = want.day || 0; night = want.night || 0; }
     const hard = I.hard * rr(0.96, 1.05);
     return {
       id: S.nextId++, name: pick(names), ind, need: { day, night },
       rate: +(I.rate * S.mkt.wage * rr(0.94, 1.1) * (night && !day ? 1.06 : 1)).toFixed(2),
       weeks: first ? 8 : ri(6, 14), ramp: first ? 9 : ri(8, 13), hard,
-tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
+      tgt: slaFor(ind, first), sec: I.sla.sec, soft: false, mind: first ? 'patient' : pick(Object.keys(D.MINDS)),
       exp: S.day + (first ? 60 : ri(7, 12)), bid: null, sure: !!first,
     };
   }
@@ -332,7 +341,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     const cert = D.INDUSTRIES[l.ind].cert;
     if (cert && !has(cert)) return 0;
     const size = l.need.day + l.need.night;
-    return clamp(0.32 + BIDS[b].win + S.rep / 160 - (S.rep < 8 ? 0.15 : 0) + deptEff('cs') * 0.14 + (has('copc') ? 0.1 : 0) - (l.soft ? 0.12 : 0) - size * 0.035, 0.05, 0.95);
+    return clamp(0.32 + BIDS[b].win + S.rep / 160 - (S.rep < 8 ? 0.15 : 0) + deptEff('cs') * 0.14 + (has('copc') ? 0.1 : 0) - (l.soft ? 0.12 : 0) - (S.world.under > S.day ? 0.08 : 0) - size * 0.035, 0.05, 0.95);
   }
   function bid(id, b) {
     const l = S.leads.find((x) => x.id === id);
@@ -345,7 +354,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
   const FRESH = (ind) => ({ aht: D.INDUSTRIES[ind].aht, abn: 5, fcr: 74, attr: 10, fill: 100 });
   function sign(l) {
     const c = {
-      id: l.id, name: l.name, ind: l.ind, need: l.need, rate: +(l.rate * BIDS[l.bid.b].mult).toFixed(2), hard: l.hard, tgt: l.tgt, sec: l.sec, prem: 0, ...FRESH(l.ind),
+      id: l.id, name: l.name, ind: l.ind, need: l.need, rate: +(l.rate * BIDS[l.bid.b].mult).toFixed(2), hard: l.hard, tgt: l.tgt, sec: l.sec, mind: l.mind, prem: 0, ...FRESH(l.ind),
       weeks: l.weeks, start: S.day, live: S.day + l.ramp, end: S.day + l.ramp + l.weeks * 7, isLive: false,
       sl: 80, csat: 74, qa: 74, occ: 0.8, rel: 62, wk: 0, mgr: null, ams: [], hist: [], vol: 1, offer: null,
     };
@@ -372,6 +381,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     S.contracts = S.contracts.filter((x) => x !== c);
     S.soms = S.soms.slice(0, Math.floor(S.contracts.length / 3));
     log(why, 'bad', 'clients');
+    if (S.career) Campaign.lost(c);
     S.rep = clamp(S.rep - 4, 0, 100);
     emit('floors');
   }
@@ -401,6 +411,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
       return p;
     };
     const sup = eff(t.sup, 1), mgr = eff(c.mgr, 0.6);
+    if (sup) { const x = AI.fx(sup); m.prod += x.prod * 0.5; m.qual += x.qual * 0.5; m.morale += x.team * 1.2; }
     if (sup) { m.prod += (sup.skill - 50) / 700; m.qual += (sup.skill - 50) / 9; m.morale += (sup.skill - 50) / 9; }
     else { m.prod -= 0.12; m.qual -= 7; m.morale -= 9; }
     if (mgr) { m.prod += 0.02; m.qual += 2; } else { m.prod -= 0.05; m.qual -= 3; m.morale -= 2; }
@@ -411,9 +422,11 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
   }
   const agentsOf = (tid) => staff().filter((p) => p.team === tid && p.role === 'agent');
 
+  /* how far a process is from normal: -2 to 2 */
+  const proc = (k) => S.procs[k] - 3;
   function runContracts() {
-    const eff = S.eff;
-    const base = (0.9 + 0.13 * eff.wfm) * (0.93 + 0.08 * eff.it) * (1 + (has('crm') ? 0.05 : 0) + (has('ai') ? 0.09 : 0) + policy('bonus').prod);
+    const eff = S.eff, surge = AI.climate().vol || 1, know = (S.know - 50) * 0.06;
+    const base = (0.9 + 0.13 * eff.wfm) * (0.93 + 0.08 * eff.it) * (1 + (has('crm') ? 0.05 : 0) + (has('ai') ? 0.09 : 0) + policy('bonus').prod) * (1 + 0.02 * proc('sched') + 0.03 * proc('flow') + 0.02 * proc('ticket'));
     const qbase = 8 * eff.qa + (has('speech') ? 6 : 0) + (has('ai') ? 4 : 0);
     const rosters = {};
     for (const p of staff()) if (p.role === 'agent' && p.team && p.st === 'active' && !p.out) (rosters[p.team] ||= []).push(p);
@@ -423,16 +436,19 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
       for (const t of teamsOf(c.id)) {
         if (!inShift(t.shift, S.hour)) continue;
         /* clients tolerate an unseated team for ten days */
-        if (S.day >= t.from + (t.fi == null ? 10 : 0)) need += D.TEAM_SIZE * 0.79 * c.hard * c.vol * (0.94 + rnd() * 0.12);
+        if (S.day >= t.from + (t.fi == null ? 10 : 0)) need += D.TEAM_SIZE * 0.79 * c.hard * c.vol * surge * (0.94 + rnd() * 0.12);
         if (t.fi == null) continue;
         const ps = rosters[t.id] || [];
         const m = leaderMods(t, c);
         const wear = S.floors[t.fi].wear;
         const f = S.outage > 0 ? (has('wfh') ? 0.35 : 0.08) : 1;
+        const opening = S.hour === D.SHIFTS[t.shift].from;
         for (const p of ps) {
-          cap += (0.56 + 0.62 * p.skill / 100) * (0.84 + 0.18 * p.morale / 100) * base * (1 + m.prod) * (1 - wear / 700) * f;
+          if (opening && p.late) continue;
+          const x = AI.fx(p);
+          cap += (0.56 + 0.62 * p.skill / 100) * (0.84 + 0.18 * p.morale / 100) * base * (1 + m.prod + x.prod) * (1 - wear / 700) * f;
           cap += 0.05 * (p.eng - 50) / 50 * f;
-          q += 46 + p.skill * 0.42 + m.qual + qbase + (p.morale - 60) * 0.08;
+          q += 46 + p.skill * 0.42 + m.qual + x.qual + know + qbase + (p.morale - 60) * 0.08;
           n++; bill += f;
         }
       }
@@ -444,10 +460,11 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
       const k = 0.07;
       c.sl += (sl - c.sl) * k; c.qa += (qa - c.qa) * k; c.csat += (csat - c.csat) * k;
       c.occ += (clamp(1 / Math.max(r, 0.01), 0.4, 1.3) - c.occ) * k;
-      c.aht += (D.INDUSTRIES[c.ind].aht * (1.42 - 0.6 * (n ? qa / 100 : 0)) - c.aht) * k;
+      c.aht += (D.INDUSTRIES[c.ind].aht * (1 - 0.03 * proc('flow')) * (1.42 - 0.6 * (n ? qa / 100 : 0)) - c.aht) * k;
       c.abn += (clamp((100 - sl) * 0.28, 0.5, 60) - c.abn) * k;
       c.fcr += (clamp(qa * 0.8 + 6 + (has('crm') ? 3 : 0) + (has('ai') ? 2 : 0), 10, 97) - c.fcr) * k;
-      const rev = bill * c.rate * (8 / 9) * (0.93 + 0.07 * eff.fin);
+      const rev = bill * c.rate * (8 / 9) * (0.93 + 0.07 * eff.fin) * (1 + 0.012 * proc('pay'));
+      S.hrs += bill;
       money('revenue', rev); c.wk += rev; c.today = (c.today || 0) + rev;
     }
     if (S.outage > 0) { S.outage--; if (!S.outage) log('Systems are back up.', 'good'); }
@@ -481,7 +498,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
   const applicant = (t) => ({ role: 'agent', ask: 1, c: t?.c ?? null, team: t?.id ?? null, dept: null, id: 1 });
   function acceptance(t) {
     const a = applicant(t), night = t?.shift === 'night';
-    return clamp(0.76 + (compa(a) - 1) * 2.4 + Math.min(0, comfort(a) - 1.3) * 0.9 + (S.rep - 25) / 450 + (S.ben.hmo ? 0.05 : 0) + (S.ben.sign ? 0.12 : 0) + (night ? -0.07 + (policy('nd').mult - 0.2) * 0.6 : 0), 0.06, 0.97);
+    return clamp(0.76 + (compa(a) - 1) * 2.4 + Math.min(0, comfort(a) - 1.3) * 0.9 + (S.rep - 25) / 450 + (S.ben.hmo ? 0.05 : 0) + (S.ben.sign ? 0.12 : 0) + (AI.climate().acc || 0) + (night ? -0.07 + (policy('nd').mult - 0.2) * 0.6 : 0), 0.06, 0.97);
   }
   function declineReason(t) {
     const a = applicant(t), w = [['pay', 0.25 + Math.max(0, 1 - compa(a)) * 8], ['living', 0.1 + Math.max(0, 1.3 - comfort(a)) * 5], ['night', t.shift === 'night' ? 0.4 : 0], ['other', 0.4]];
@@ -505,7 +522,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     if (!reqs.length || !S.policy.auto) return;
     const n = deptStaff('rec').filter((p) => !p.out).reduce((a, p) => a + (p.role === 'head' ? 1.3 : 1) * (0.7 + p.skill / 170), 0);
     const src = policy('src');
-    S.pipe += n * 0.31 * src.flow * (0.85 + S.rep / 250) * clamp(1 + (S.pay.agent / S.mkt.wage - 1) * 1.5, 0.4, 1.5);
+    S.pipe += n * 0.31 * src.flow * (0.85 + S.rep / 250) * clamp(1 + (S.pay.agent / S.mkt.wage - 1) * 1.5, 0.4, 1.5) * (1 + 0.15 * proc('hire'));
     while (S.pipe >= 1 && reqs.length && S.cash > 500) {
       S.pipe -= 1;
       const t = reqs[0], f = funnelToday();
@@ -525,6 +542,8 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     const f = [['Pay against the market', clamp((compa(p) - 1) * 75, -18, 12)]], x = comfort(p);
     f.push(['Cost of living', x < 1.3 ? Math.max(-14, (x - 1.3) * 40) : Math.min(4, (x - 1.3) * 12)]);
     f.push(['Engagement', (p.eng - 50) * 0.25], ['Human resources', 6 * S.eff.hr], ['Recent events', S.mood]);
+    const own = AI.fx(p).mor; if (own) f.push(['Personality', own]);
+    f.push(['Trust in you', (p.trust - 55) * 0.12]);
     let am = 0; for (const u in S.upgrades) am += D.UPGRADES[u].morale || 0;
     f.push(['Amenities', 16 * (1 - Math.exp(-am / 14))]);
     if (shiftOf(p) === 'night') f.push(['Night shift', policy('nd').morale - 3]);
@@ -541,6 +560,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     const f = [['Activities', S.fun], ['Human resources', 8 * S.eff.hr], ['Recognition and incentives', p.role === 'agent' ? policy('bonus').morale * 0.8 : 0],
       ['Promotions from within', S.growth], ['Career path programme', S.ben.career ? 8 : 0], ['Health insurance', S.ben.hmo ? 5 : 0],
       ['Fair pay', clamp((compa(p) - 1) * 45, -9, 6)], ['Amenities', Math.min(6, Object.keys(S.upgrades).filter((u) => D.UPGRADES[u].morale).length)]];
+    f.push(['Trust in you', (p.trust - 55) * 0.12], ['Coaching routine', proc('coach') * 2]);
     const t = p.team && team(p.team);
     if (t && p.role === 'agent') { const sup = S.staff[t.sup]; f.push(['Supervisor', sup ? (sup.skill - 50) / 7 + (sup.trait === 'people' ? 4 : sup.trait === 'micro' ? -4 : 0) : -9]); }
     return f;
@@ -560,11 +580,12 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     if (a && S.ben.loyal) m *= 0.8;
     if (S.ben.hmo) m *= 0.9;
     if (compa(p) > 1.05) m *= 0.85;
+    m *= AI.fx(p).quit * (AI.climate().quit || 1) * (1 + (55 - p.trust) / 130);
     return w.map(([r, v]) => [r, v * m]);
   }
   const quitRisk = (p, morale, eng) => Math.min(0.2, quitParts(p, morale, eng).reduce((a, x) => a + x[1], 0));
   const stays = (p, days, morale, eng) => (1 - quitRisk(p, morale, eng)) ** days;
-  const sample = () => { const a = byRole('agent').filter((p) => p.st === 'active'), n = Math.ceil(a.length / 60); return a.length ? a.filter((_, i) => i % n === 0) : [{ ...applicant(null), eng: 52, morale: 62, skill: 50, since: S.day - 30 }]; };
+  const sample = () => { const a = byRole('agent').filter((p) => p.st === 'active'), n = Math.ceil(a.length / 60); return a.length ? a.filter((_, i) => i % n === 0) : [{ ...applicant(null), eng: 52, morale: 62, skill: 50, trust: 55, since: S.day - 30 }]; };
   /* where things settle if today's pay, benefits and culture stay as they are */
   function forecast() {
     const a = sample(), avg = (f) => a.reduce((x, p) => x + f(p), 0) / a.length;
@@ -602,7 +623,8 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
   }
   function newDay() {
     const eff = S.eff;
-    S.history.push({ d: S.day - 1, cash: Math.round(S.cash), rev: Math.round(S.books.revenue || 0), cost: Math.round(Object.entries(S.books).reduce((a, [k, v]) => (k === 'revenue' || k === 'capex' || k === 'loan' ? a : a - v), 0)), hc: headcount() });
+    S.history.push({ d: S.day - 1, cash: Math.round(S.cash), rev: Math.round(S.books.revenue || 0), cost: Math.round(Object.entries(S.books).reduce((a, [k, v]) => (k === 'revenue' || k === 'capex' || k === 'loan' || k === 'process' ? a : a - v), 0)), hc: headcount(), hrs: Math.round(S.hrs) });
+    S.hrs = 0;
     if (S.history.length > 90) S.history.shift();
     S.last = S.books; S.books = {};
     for (const c of S.contracts) { c.yday = c.today || 0; c.today = 0; }
@@ -611,10 +633,12 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     const tcap = deptStaff('trn').reduce((a, p) => a + (p.role === 'head' ? 14 : 10), 0);
     const pace = trainees.length ? clamp((tcap || 1.5) / trainees.length, 0, 1) : 1;
     let grads = 0, left = 0, washed = 0;
-    const absentBase = (0.045 * (has('clinic') ? 0.75 : 1) * (has('wfh') ? 0.8 : 1)) * (S.ben.attend ? 0.7 : 1) * (1.25 - 0.4 * eff.wfm) + S.absent * (has('shuttle') || has('wfh') ? 0.6 : 1);
+    const absentBase = (0.045 * (has('clinic') ? 0.75 : 1) * (has('wfh') ? 0.8 : 1)) * (S.ben.attend ? 0.7 : 1) * (1.25 - 0.4 * eff.wfm) + S.absent * (has('shuttle') || has('wfh') ? 0.6 : 1) + (AI.climate().abs || 0) - 0.006 * proc('sched');
+    const lateBase = 0.045 * (1.25 - 0.4 * eff.wfm) * (1 - 0.18 * proc('sched')) * (AI.climate().late || 1) * (has('shuttle') ? 0.6 : 1);
+    let due = 0, onTime = 0;
     S.absent = 0;
     S.mood *= 0.86; S.fun *= 0.94; S.growth *= 0.97;
-    if (S.day % 7 === 1) marketWeek();
+    if (S.day % 7 === 1 && !S.sub) marketWeek();
     const lost = {}, crew = {};
     for (const p of staff()) {
       if (p.st === 'training') {
@@ -630,21 +654,25 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
       p.eng = clamp(p.eng + (engTarget(p) - p.eng) * 0.09 + rr(-1, 1), 0, 100);
       const t = p.team && team(p.team), c = p.c && contract(p.c);
       const grow = t && c ? leaderMods(t, c).grow : 0;
-      if (p.skill < 94) p.skill += (0.16 + 0.24 * eff.qa + 0.1 * eff.trn) * (1 + grow + (S.ben.career ? 0.2 : 0)) * (1 - p.skill / 110);
-      p.out = rnd() < absentBase + Math.max(0, 50 - p.morale) * 0.003 + Math.max(0, 48 - p.eng) * 0.0015 ? 1 : 0;
+      if (p.skill < 94) p.skill += (0.16 + 0.24 * eff.qa + 0.1 * eff.trn) * (1 + grow + AI.fx(p).learn + 0.08 * proc('coach') + (S.ben.career ? 0.2 : 0)) * (1 - p.skill / 110);
+      const x = AI.fx(p), r1 = rnd(), r2 = rnd();
+      p.trust += (55 - p.trust) * 0.004;
+      p.out = p.away > S.day || r1 < absentBase * x.out + Math.max(0, 50 - p.morale) * 0.003 + Math.max(0, 48 - p.eng) * 0.0015 ? 1 : 0;
+      p.late = !p.out && r2 < lateBase * x.late + Math.max(0, 50 - p.eng) * 0.002 ? 1 : 0;
+      if (!(p.away > S.day)) { due++; if (!p.out && !p.late) onTime++; }
       if (p.role === 'agent' && c) crew[c.id] = (crew[c.id] || 0) + 1;
       if (rnd() < quitRisk(p)) {
         const parts = quitParts(p); let x = rnd() * parts.reduce((a, i) => a + i[1], 0);
-        S.exits.push({ d: S.day, why: (parts.find((i) => (x -= i[1]) <= 0) || parts[0])[0] });
         if (p.role === 'agent' && c) lost[c.id] = (lost[c.id] || 0) + 1;
-        remove(p); left++;
+        quit(p, (parts.find((i) => (x -= i[1]) <= 0) || parts[0])[0]); left++;
         if (p.role !== 'agent') log(`${p.name} (${p.dept ? D.DEPTS[p.dept].name : D.ROLES[p.role].short}) resigned.`, 'warn', p.dept ? 'depts' : 'people');
       }
     }
     if (grads) log(`${grads} trainee${grads > 1 ? 's' : ''} certified and on the floor.`, 'good');
     if (washed) log(`${washed} trainee${washed > 1 ? 's' : ''} did not pass certification.`);
     if (left >= 3) log(`${left} people resigned yesterday. Check morale.`, 'warn', 'people');
-    S.leftTotal += left; S.exits = S.exits.filter((x) => x.d > S.day - 30);
+    if (due) S.ontime += (onTime / due * 100 - S.ontime) * 0.18;
+    S.exits = S.exits.filter((x) => x.d > S.day - 30);
     if (S.autoAct && S.day % 7 === 3 && deptStaff('hr').length) autoActivity();
     S.attr = S.attr * 0.93 + 0.07 * (left / Math.max(10, headcount()));
 
@@ -676,7 +704,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
       if (c.isLive && S.day > c.wkStart && (S.day - c.wkStart) % 7 === 0) review(c);
       if (S.contracts.includes(c)) {
         if (c.end - S.day === 14 && c.rel >= 52 && !c.offer) {
-          c.offer = { type: 'renew', weeks: ri(8, 14), rate: +(Math.max(c.rate, D.INDUSTRIES[c.ind].rate * S.mkt.wage * 0.97) * (c.rel > 78 ? 1.05 : 1.01)).toFixed(2) };
+          c.offer = { type: 'renew', weeks: ri(8, 14), rate: +(Math.max(c.rate, D.INDUSTRIES[c.ind].rate * S.mkt.wage * 0.97) * (c.rel > 78 ? 1.05 : 1.01) * (D.MINDS[c.mind].cut || 1)).toFixed(2) };
           log(`${c.name} offers to renew.`, 'good', 'clients');
         }
         if (S.day >= c.end) endContract(c, `The ${c.name} contract has ended.`);
@@ -689,7 +717,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
         if (rnd() < l.bid.p) sign(l); else log(`${l.name} chose another vendor.`, 'bad', 'clients');
       } else if (!l.bid && S.day >= l.exp) S.leads = S.leads.filter((x) => x !== l);
     }
-    if (S.contracts.length && S.leads.length < 6 && rnd() < 0.2 + 0.34 * eff.cs + S.rep / 320) {
+    if (S.contracts.length && S.leads.length < 6 && rnd() < (0.2 + 0.34 * eff.cs + S.rep / 320) * (AI.climate().lead || 1)) {
       const l = makeLead();
       if (l) { S.leads.push(l); log(`${l.name} is looking for a vendor.`, '', 'clients'); }
     }
@@ -697,14 +725,55 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
 
     if (S.cash < 0) {
       S.red++;
-      if (S.red === 3) log('The board is worried. You have been in the red for 3 days.', 'bad', 'site');
-      if (S.red >= 12) { S.over = true; emit('over'); }
+      if (S.red === 3 && !S.sub) log('The board is worried. You have been in the red for 3 days.', 'bad', 'site');
+      if (S.red >= 12 && !S.sub) end('cash');
     } else S.red = 0;
 
+    processDay();
     if (!S.over && S.day >= S.nextEvent) rollEvent();
+    if (!S.over) { if (!S.sub) AI.world(); AI.people(); }
     checkGoals();
+    if (S.career && !S.over) Campaign.daily();
     emit('day');
   }
+  function end(reason) { if (S.over) return; S.over = true; S.ended = reason; S.event = null; emit('over'); }
+
+  /* ---------- processes and what the site knows ---------- */
+  function fixBlock(k, how) {
+    const P = D.PROCESSES[k], F = D.FIXES[how];
+    if (S.procs[k] >= 4.95) return 'Already at the top level';
+    if (S.projects.some((x) => x.k === k)) return 'Work is under way';
+    if (S.projects.length >= 2) return 'Two projects at a time';
+    if (!deptStaff(P.dept).length) return `Needs staff in ${D.DEPTS[P.dept].name}`;
+    return S.cash < F.cost ? 'Not enough cash' : null;
+  }
+  function startFix(k, how) {
+    if (fixBlock(k, how)) return false;
+    money('process', -D.FIXES[how].cost);
+    S.projects.push({ k, how, left: D.FIXES[how].days, days: D.FIXES[how].days });
+    log(`${D.FIXES[how].name} started on ${D.PROCESSES[k].name.toLowerCase()}.`, '', 'site');
+    return true;
+  }
+  function processDay() {
+    for (const x of [...S.projects]) {
+      const F = D.FIXES[x.how];
+      x.left -= 0.7 + 0.45 * S.eff[D.PROCESSES[x.k].dept];
+      if (x.left > 0) continue;
+      S.projects = S.projects.filter((y) => y !== x);
+      S.procs[x.k] = clamp(S.procs[x.k] + F.gain, 1, 5);
+      if (F.slip && rnd() < F.slip) S.slips.push({ k: x.k, day: S.day + ri(12, 26) });
+      if (x.how === 'lean') for (const p of staff()) p.eng = clamp(p.eng + 2, 0, 100);
+      log(`${D.PROCESSES[x.k].name}: the new way of working is in place.`, 'good', 'site');
+    }
+    for (const x of S.slips.filter((y) => S.day >= y.day)) { S.procs[x.k] = clamp(S.procs[x.k] - 1, 1, 5); log(`${D.PROCESSES[x.k].name} has slipped back to old habits.`, 'warn', 'site'); }
+    S.slips = S.slips.filter((y) => S.day < y.day);
+    const a = byRole('agent').filter((p) => p.st === 'active');
+    if (a.length) { const t = a.reduce((n, p) => n + 1 - Math.exp(-Math.max(0, S.day - p.since) / 60), 0) / a.length; S.know = clamp(S.know + (clamp(38 + 42 * t + proc('kb') * 9 + S.eff.trn * 4, 0, 100) - S.know) * 0.04, 0, 100); }
+  }
+  const procIndex = () => { const v = Object.values(S.procs); return (v.reduce((a, b) => a + b, 0) / v.length - 1) * 25; };
+  const week = () => S.history.slice(-7);
+  function costHour() { const w = week(), h = w.reduce((a, x) => a + (x.hrs || 0), 0); return h > 50 ? w.reduce((a, x) => a + x.cost, 0) / h : null; }
+  function profit7() { const w = week(); return w.length ? w.reduce((a, x) => a + x.rev - x.cost, 0) / w.length : null; }
   /* HR picks the biggest activity that is fresh and costs under 6% of cash */
   function autoActivity() {
     const k = Object.keys(D.ACTIVITIES).filter((a) => !activityWait(a) && D.ACTIVITIES[a].per * headcount() < S.cash * 0.06 && !(a === 'hall' && S.pay.agent < S.mkt.wage * 0.95)).sort((a, b) => D.ACTIVITIES[b].gain - D.ACTIVITIES[a].gain)[0];
@@ -716,7 +785,8 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     if (miss) adj = -c.wk * bad.reduce((a, x) => a + x.m.pen, 0); else if (c.csat > c.tgt.csat + 4) adj = c.wk * 0.04;
     if (adj) money(adj < 0 ? 'penalties' : 'revenue', adj);
     const mgr = S.staff[c.mgr];
-    c.rel = clamp(c.rel + (miss ? -4 * weight - Math.max(0, c.tgt.sl - c.sl) / 6 : 5) + S.eff.cs * 2 + (mgr ? (mgr.skill - 50) / 20 : -4) + (S.soms.length ? 1 : 0), 0, 100);
+    const mind = D.MINDS[c.mind];
+    c.rel = clamp(c.rel + (miss ? (-4 * weight - Math.max(0, c.tgt.sl - c.sl) / 6) * mind.loss : 5 * mind.gain) + S.eff.cs * 2 + (mgr ? (mgr.skill - 50) / 20 : -4) + (S.soms.length ? 1 : 0), 0, 100);
     S.rep = clamp(S.rep + (miss === 0 ? 1.5 * (1 - S.rep / 115) : weight <= 1 ? -0.4 : -1.6), 0, 100);
     c.hist.push({ d: S.day, sl: Math.round(c.sl), csat: Math.round(c.csat), qa: Math.round(c.qa), bill: Math.round(c.wk), adj: Math.round(adj), miss, bad: bad.map((x) => x.k) });
     if (c.hist.length > 12) c.hist.shift();
@@ -724,7 +794,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     if (!miss) { S.passed++; log(`${c.name} review passed on all targets.`, 'good', 'clients'); }
     else log(`${c.name} review: missed ${bad.map((x) => (x.k === 'csat' || x.k === 'qa' ? x.m.name : x.m.name.toLowerCase())).join(', ')}. ${Math.round(-adj).toLocaleString('en-US')} dollars in penalties.`, 'bad', 'clients');
     if (c.rel < 14) { endContract(c, `${c.name} has pulled the account.`); S.rep = clamp(S.rep - 5, 0, 100); return; }
-    if (c.rel > 80 && !c.offer && teamsOf(c.id).length < 8 && c.end - S.day > 20 && rnd() < 0.5) {
+    if (c.rel > (mind.grow ? 70 : 80) && !c.offer && teamsOf(c.id).length < 8 && c.end - S.day > 20 && rnd() < 0.5) {
       c.offer = { type: 'expand', shift: c.need.day && (!c.need.night || rnd() < 0.5) ? 'day' : 'night' };
       log(`${c.name} wants to add a team.`, 'good', 'clients');
     }
@@ -732,9 +802,10 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
 
   /* ---------- events ---------- */
   function rollEvent() {
-    S.nextEvent = S.day + ri(4, 8);
+    if (S.event) return;
+    S.nextEvent = S.day + ri(4, 8) + Math.round(AI.strain() * 3);
     const pool = D.EVENTS.filter((e) => S.day >= e.min && e.id !== S.lastEvent && (!e.needsClient || S.contracts.some((c) => c.isLive)) && !(e.skipIf && has(e.skipIf)));
-    const w = pool.map((e) => e.w * (e.rareIf && has(e.rareIf) ? 0.2 : 1) * (e.rareDept ? 1.6 - 1.35 * S.eff[e.rareDept] : 1));
+    const w = pool.map((e) => e.w * AI.fit(e) * (e.rareIf && has(e.rareIf) ? 0.2 : 1) * (e.rareDept ? 1.6 - 1.35 * S.eff[e.rareDept] : 1));
     let r = rnd() * w.reduce((a, b) => a + b, 0);
     const e = pool.find((_, i) => (r -= w[i]) <= 0);
     if (!e) return;
@@ -748,11 +819,12 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     return fx.cash;
   }
   function answerEvent(i) {
-    const e = D.EVENTS.find((x) => x.id === S.event);
-    if (!e) return;
+    const e = AI.current();
+    if (!e || !e.opts[i]) return;
     const { fx, t } = e.opts[i];
     S.event = null;
     if (fx.cash) money('events', fxCash(fx));
+    if (e.who) { AI.answer(fx); log(`${e.title}: ${t.charAt(0).toLowerCase() + t.slice(1)}.`); return; }
     if (fx.morale) { staff().forEach((p) => { p.morale = clamp(p.morale + fx.morale, 0, 100); }); S.mood = clamp(S.mood + fx.morale * 0.5, -15, 15); }
     if (fx.eng) { staff().forEach((p) => { p.eng = clamp(p.eng + fx.eng, 0, 100); }); S.fun = clamp(S.fun + fx.eng * 0.5, 0, 20); }
     if (fx.mkt) S.mkt.wage += fx.mkt;
@@ -765,7 +837,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     if (fx.skill) byRole('agent').forEach((p) => { p.skill = clamp(p.skill + fx.skill, 0, 95); });
     if (fx.quit) {
       const a = byRole('agent').sort((x, y) => x.morale - y.morale).slice(0, Math.ceil(byRole('agent').length * fx.quit));
-      a.forEach(remove);
+      a.forEach((p) => quit(p, 'pay'));
       if (a.length) log(`${a.length} agent${a.length > 1 ? 's' : ''} left.`, 'warn', 'people');
     }
     log(`${e.title}: ${t.charAt(0).toLowerCase() + t.slice(1)}.`);
@@ -810,6 +882,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     hc300: () => headcount() >= 300,
   };
   function checkGoals() {
+    if (S.mode !== 'free') return;
     for (const g of D.GOALS) {
       if (S.goals.includes(g.id) || !GOAL[g.id]()) continue;
       S.goals.push(g.id); money('grants', g.r);
@@ -817,7 +890,7 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
       emit('goal', g);
     }
   }
-  const nextGoal = () => D.GOALS.find((g) => !S.goals.includes(g.id));
+  const nextGoal = () => (S.mode !== 'free' ? null : D.GOALS.find((g) => !S.goals.includes(g.id)) || null);
   function title() {
     const h = headcount();
     return h >= 300 ? 'Regional vice president' : h >= 180 ? 'Senior site director' : h >= 80 ? 'Site director' : 'New site director';
@@ -833,31 +906,37 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     recruitHour(); runContracts(); payCosts();
     if (S.hour === 9) checkGoals();
     emit('hour');
+    if (S.career?.sites.length && !S.over) Campaign.sites();
   }
   const PEOPLE_DEFAULTS = () => ({
     pay: { agent: 1, lead: 1, dept: 1 }, payBase: { day: 0, felt: {} }, mkt: { wage: 1, col: 1, hist: [[1, 1, 1]] },
     ben: {}, acts: {}, fun: 0, growth: 0, exits: [], funnel: [], autoAct: false,
   });
-  /* saves from version 1.0 lack the labour market, engagement and extra contract clauses */
+  const MIND_DEFAULTS = () => ({ mode: 'free', procs: Object.fromEntries(Object.keys(D.PROCESSES).map((k) => [k, 3])), projects: [], slips: [], know: 50, ontime: 91, hrs: 0, feed: [], askd: null, asked: [], nextAsk: 10 });
+  /* saves from version 1.0 lack the labour market, engagement and extra contract clauses; before 1.3 nobody had a character */
   function upgradeSave(s) {
     const old = s.policy.pay;
     for (const [k, v] of Object.entries(PEOPLE_DEFAULTS())) if (s[k] === undefined) s[k] = v;
+    for (const [k, v] of Object.entries(MIND_DEFAULTS())) if (s[k] === undefined) s[k] = v;
     if (old !== undefined) { const m = [0.88, 1, 1.15][old]; s.pay = { agent: m, lead: m, dept: m }; delete s.policy.pay; }
     const people = [...Object.values(s.staff), ...Object.values(s.cands).flatMap((c) => c.list)];
-    for (const p of people) p.eng ??= Math.round(p.morale * 0.5 + 27);
+    for (const p of people) { p.eng ??= Math.round(p.morale * 0.5 + 27); p.late ??= 0; if (!p.pro) AI.character(p, Math.imul(p.id, 2654435761) >>> 8); }
+    const minds = Object.keys(D.MINDS); for (const c of [...s.contracts, ...s.leads]) c.mind ??= minds[c.id % minds.length];
     for (const c of s.contracts) { for (const [k, v] of Object.entries(FRESH(c.ind))) c[k] ??= v; c.prem ??= 0; c.sec ??= 20; }
+    if (!s.world) { const now = S; S = s; s.world = AI.fresh(); s.world.until = s.day + 16; s.nextAsk = s.day + 4; S = now; }
     for (const l of s.leads) { l.sec ??= 20; l.soft ??= false; }
   }
   function newGame(o = {}) {
     S = {
       v: 1, rng: o.seed ?? (Math.random() * 1e9) | 0, nextId: 1, site: o.site || 'Harbor One', director: o.director || 'Director',
       day: 1, hour: 7, cash: 60000, loan: 0, rep: 18, staff: {}, contracts: [], teams: [], leads: [], upgrades: {}, soms: [],
-      ...PEOPLE_DEFAULTS(), policy: { nd: 1, bonus: 0, src: 0, trn: 1, share: 1, auto: true },
+      ...PEOPLE_DEFAULTS(), ...MIND_DEFAULTS(), mode: o.mode || 'free', policy: { nd: 1, bonus: 0, src: 0, trn: 1, share: 1, auto: true },
       floors: [{ n: 1, kind: 'support', wear: 0, build: 0, pods: [] },
         { n: 2, kind: 'ops', wear: 5, build: 0, pods: [{ fit: true, day: null, night: null }, { fit: false, day: null, night: null }, { fit: false, day: null, night: null }] }],
       cands: {}, log: [], history: [], books: {}, last: {}, goals: [], eff: {}, pipe: 0, hired: 0, leftTotal: 0, attr: 0.006, passed: 0,
       mood: 0, absent: 0, outage: 0, event: null, lastEvent: null, nextEvent: 7, red: 0, over: false, muted: false,
     };
+    S.world = AI.fresh();
     add(person('staff', { dept: 'rec', skill: 58, trait: 'people' }));
     add(person('staff', { dept: 'rec', skill: 52, trait: 'steady' }));
     add(person('staff', { dept: 'trn', skill: 60, trait: 'coach' }));
@@ -868,15 +947,57 @@ tgt: slaFor(ind, first), sec: I.sla.sec, soft: false,
     log('Welcome. Head office has given you two floors and 60,000 dollars.', '', 'clients');
     return S;
   }
+  /* a site that is already running, for the story and the missions */
+  function stage(o) {
+    newGame({ ...o, mode: o.mode || 'story' });
+    const day = o.day || 1, range = ([a, b]) => Math.round(rr(a, b)), S0 = S;
+    Object.assign(S, { day, cash: o.cash ?? 60000, loan: o.loan || 0, leads: [], staff: {}, log: [], nextEvent: day + 6, nextAsk: day + 4, know: o.know ?? 50, ontime: o.ontime ?? 91, payBase: { day: 0, felt: {} } });
+    Object.assign(S.procs, o.procs);
+    if (o.pay) for (const k in S.pay) S.pay[k] = +(o.pay * S.mkt.wage).toFixed(2);
+    S.world.until = day + 15;
+    const bays = o.accounts.reduce((a, x) => a + Math.max(x.day || 0, x.night || 0), 0) + (o.spare ?? 1), floors = Math.max(1, Math.ceil(bays / D.PODS_PER_FLOOR)) + (o.floorsExtra || 0);
+    S.floors = [S.floors[0]];
+    for (let f = 0; f < floors; f++) S.floors.push({ n: f + 2, kind: 'ops', wear: o.wear ?? 10, build: 0, pods: [0, 1, 2].map((k) => ({ fit: f * 3 + k < bays, day: null, night: null })) });
+    S.rep = 40; /* a fair spread of targets, whatever the site's own name is worth */
+    const born = (role, x = {}) => add(person(role, { skill: range(o.skill || [45, 70]), morale: clamp(range([-7, 7]) + (o.morale ?? 62), 5, 98), eng: clamp(range([-7, 7]) + (o.eng ?? 54), 5, 98), trust: clamp(range([-8, 8]) + (o.trust ?? 55), 5, 98), since: day - range(o.tenure || [5, 90]), ...x }));
+    let chairs = 0, filled = 0;
+    for (const x of o.accounts) {
+      const l = makeLead(false, x); l.bid = { b: 1 }; l.ramp = x.ramp ?? l.ramp; if (x.mind) l.mind = x.mind;
+      sign(l);
+      const c = contract(l.id);
+      for (const k of ['sl', 'csat', 'qa', 'rel']) if (x[k] != null) c[k] = x[k];
+      if (!x.live) continue;
+      c.isLive = true; c.start = day - 60; c.live = day - 45; c.wkStart = day; c.end = day + (x.left || ri(80, 130));
+      if (o.mgrs !== false) seat({ role: 'mgr', c: c.id }, born('mgr'));
+      for (const t of teamsOf(c.id)) {
+        t.from = day - 45; chairs++;
+        if (filled < chairs * (o.sups ?? 1)) { filled++; seat({ role: 'sup', t: t.id, c: c.id }, born('sup')); if (rnd() < (o.sups ?? 1)) seat({ role: 'sme', t: t.id, c: c.id }, born('sme')); }
+        for (let i = Math.round(D.TEAM_SIZE * (o.fill ?? 1)); i > 0; i--) born('agent', { team: t.id, c: c.id });
+      }
+      c.fill = (o.fill ?? 1) * 100;
+    }
+    for (const [d, n] of Object.entries(o.depts || { rec: 2, trn: 1, hr: 1, fac: 1 })) for (let i = 0; i < n; i++) born('staff', { dept: d, trait: pick(Object.keys(D.TRAITS)) });
+    S.rep = o.rep ?? 30;
+    for (let i = 0; i < (o.leads || 0); i++) { const l = makeLead(); if (l) S.leads.push(l); }
+    S.log = []; refreshEff();
+    return S0;
+  }
+  function visit(s, fn) { const now = S; S = s; quiet++; try { return fn(); } finally { S = now; quiet--; } }
+  function use(s) { S = s; refreshEff(); return S; }
+  /* long decimals double the size of a save and change nothing */
+  const round = (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1e4) / 1e4 : v);
+
   function load(json) {
     const s = JSON.parse(json);
     if (!s || s.v !== 1 || !s.staff || !Array.isArray(s.floors)) throw new Error('Unreadable save');
-    upgradeSave(s); S = s; refreshEff();
+    upgradeSave(s); for (const x of s.career?.sites || []) upgradeSave(x.S);
+    S = s; refreshEff();
     return S;
   }
 
   return {
-    get S() { return S; }, on: (f) => listeners.push(f), newGame, load, save: () => JSON.stringify(S), tick,
+    get S() { return S; }, on: (f) => listeners.push(f), newGame, load, save: () => JSON.stringify(S, round), tick,
+    stage, visit, use, end, emit, rnd, money, log, quit, startFix, fixBlock, procIndex, costHour, profit7, currentEvent: () => AI.current(), addLead: () => { const l = makeLead(); if (l) S.leads.push(l); return l; },
     staff, byRole, headcount, deptStaff, contract, team, teamsOf, agentsOf, opsFloors, policy, has, payOf, shiftOf, inShift, onSite,
     slots, vacantLeads, candidates, promotable, hireLead, promote, fillAllLeads, hireDept, dismiss, deptEff, deptNeed,
     buildFloor, floorCost, fitPod, podCost, freeSlots, placeTeams, BIDS, winChance, bid, LAUNCH_FEE, answerOffer, release, openReqs,

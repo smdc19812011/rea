@@ -510,7 +510,7 @@ const View = (() => {
   function drawGhost(n) {
     if (!View.playing || n > D.MAX_OPS_FLOORS || Sim.S.floors.some((f) => f.build > 0)) return;
     g.setLineDash([12, 9]); g.lineWidth = 3; poly(g, [pt(0, 0), pt(GX, 0), pt(GX, GY), pt(0, GY)], 'rgba(255,255,255,.16)', 'rgba(255,255,255,.85)'); g.setLineDash([]);
-    rrect(g, -108, 136, 216, 48, 24, '#fff'); g.fillStyle = '#083f48'; g.textAlign = 'center'; g.font = '700 22px "Barlow Condensed", sans-serif'; g.fillText(`Build floor ${n + 1}: $${Sim.floorCost().toLocaleString('en-US')}`, 0, 167); g.textAlign = 'left';
+    rrect(g, -108, 136, 216, 48, 24, '#fff'); g.fillStyle = '#083f48'; g.textAlign = 'center'; g.font = '700 22px "Barlow Condensed", sans-serif'; g.fillText(`Lease floor ${n + 1}: $${Sim.floorCost().toLocaleString('en-US')}`, 0, 167); g.textAlign = 'left';
   }
 
   /* ---------- camera ---------- */
