@@ -33,7 +33,7 @@ const View = (() => {
   }
   function blit(c, name, [sx, sy, w, h, ox, oy], q, x, y, flip) {
     const i = pic(name); if (!i) return;
-    if (flip) { c.save(); c.translate(x, y); c.scale(-1, 1); c.drawImage(i, sx, sy, w, h, -ox / q, -oy / q, w / q, h / q); c.restore(); }
+    if (flip) { c.scale(-1, 1); c.drawImage(i, sx, sy, w, h, -x - ox / q, y - oy / q, w / q, h / q); c.scale(-1, 1); }
     else c.drawImage(i, sx, sy, w, h, x - ox / q, y - oy / q, w / q, h / q);
   }
   const prop = (k, x, y) => { const p = ART.props[k]; if (p) blit(g, p[0] ? 'big' : 'props', p.slice(2), p[1], x, y); };
@@ -246,7 +246,7 @@ const View = (() => {
     if (a.bt > 0 && (a.bt -= dt) <= 0) a.bub = null;
     if (a.wait > 0) { a.wait -= dt; return; }
     if (a.path) { /* an empty path means already there, which still counts as arriving */
-      let left = dt * 2.9 * (speed >= 3 ? 2.1 : 1);
+      let left = dt * 2.9 * (speed >= 3 ? 2.6 : 1); /* a shift is short at 3x, so people hurry */
       while (left > 0 && a.path.length) {
         const [tx, ty] = a.path[0], dx = tx - a.x, dy = ty - a.y, d = Math.hypot(dx, dy);
         if (d > 0.001) { a.vx = dx; a.vy = dy; }
@@ -456,8 +456,8 @@ const View = (() => {
       const [x, y] = pt(9, 3.5 + k * 4); rrect(g, x - 62, y - 15, 124, 30, 15, '#fff'); g.fillStyle = '#083f48'; g.font = '600 15px "Barlow Condensed", sans-serif'; g.textAlign = 'center'; g.fillText(`Fit out bay: $${Sim.podCost().toLocaleString('en-US')}`, x, y + 5); g.textAlign = 'left';
     });
     if (f.kind === 'support' && cam.z > 0.4) for (const [id, r] of Object.entries(SROOMS)) {
-      const [px, py] = pt(r.x + 0.1, r.y + r.h - 0.12); g.shadowColor = 'rgba(0,0,0,.85)'; g.shadowBlur = 5;
-      wallText(g, r.name || D.DEPTS[id].name.replace(' and ', ' & '), px + 2, py - 6, 9, '#fff', 1, r.w * HW - 6); g.shadowBlur = 0; g.shadowColor = 'transparent';
+      const [px, py] = pt(r.x + 0.1, r.y + r.h - 0.12); name = r.name || D.DEPTS[id].name.replace(' and ', ' & ');
+      for (const [o, col] of [[0.9, 'rgba(8,22,30,.85)'], [0, '#fff']]) wallText(g, name, px + 2 + o, py - 6 + o, 9, col, 1, r.w * HW - 6);
     }
     /* lights go off when nobody is in */
     const n = night(clock), want = active > 2 ? 0 : 0.16 + 0.42 * n;
@@ -481,7 +481,9 @@ const View = (() => {
     });
     g.restore();
   }
+  const seen = { l: 0, r: 0, t: 0, b: 0 }; /* the part of the current floor that is on screen */
   function drawItem(it) {
+    if (!it.glass) { const [x, y] = it.a ? iso(it.a.x, it.a.y) : iso(it.x, it.y); if (x < seen.l || x > seen.r || y < seen.t || y > seen.b) return; }
     if (it.a) return drawActor(it.a);
     if (it.glass) {
       if (cam.z < 0.32) return; /* too small to see from this far out */
@@ -527,16 +529,22 @@ const View = (() => {
   function focus(i, z) { if (z) cam.z = z; cam.ty = i; cam.vy = cam.vx = 0; if (calm.matches) { cam.y = centerY(i); cam.x = 0; cam.ty = null; } }
   function currentFloor() { const y = cam.y - (safe.bottom - safe.top) / 2 / cam.z; return Math.max(0, Math.min(Sim.S.floors.length - 1, Math.round((150 - y) / FH))); }
 
-  let last = 0, shown = -1;
+  let last = 0, shown = -1, slow = 0;
+  /* a phone that cannot keep up gets fewer pixels rather than fewer frames */
+  function pace(ms) {
+    if (ms > 200) return;
+    slow = ms > 38 ? slow + 1 : Math.max(0, slow - 2);
+    if (slow > 45 && dprMax > 1) { dprMax = Math.max(1, dpr * 0.75); slow = 0; resize(); }
+  }
   function frame(ts) {
     requestAnimationFrame(frame);
-    const dt = Math.min(0.06, (ts - last) / 1000 || 0.016); last = ts;
+    const real = Math.min(0.5, (ts - last) / 1000 || 0.016), dt = Math.min(0.06, real); pace(ts - last); last = ts;
     if (!Sim.S || document.hidden) return;
     now += dt;
     const S = Sim.S, target = S.hour + Main.progress();
     let diff = target - clock; if (diff < -12) diff += 24; if (diff > 12) diff -= 24;
     clock = (clock + diff * Math.min(1, dt * 5) + 24) % 24;
-    if (speed > 0) for (const a of [...actors.values()]) step(a, dt);
+    if (speed > 0) for (const a of [...actors.values()]) step(a, real); /* people keep real time even when drawing cannot */
     if (cam.ty != null) { const d = centerY(cam.ty) - cam.y; cam.y += d * Math.min(1, dt * 7); cam.x += -cam.x * Math.min(1, dt * 7); if (Math.abs(d) < 1) cam.ty = null; }
     else if (!drag.on) { cam.x -= cam.vx * dt; cam.y -= cam.vy * dt; const k = Math.pow(0.02, dt); cam.vx *= k; cam.vy *= k; }
     limits();
@@ -547,6 +555,7 @@ const View = (() => {
     const vt = cam.y - H / 2 / cam.z, vb = cam.y + H / 2 / cam.z;
     for (let i = 0; i <= S.floors.length; i++) {
       const y = floorY(i); if (y - WALL > vb || y + (GX + GY) * HH + SLAB < vt) continue;
+      seen.l = cam.x - W / 2 / cam.z - 60; seen.r = cam.x + W / 2 / cam.z + 60; seen.t = vt - y - 40; seen.b = vb - y + 90;
       g.save(); g.translate(0, y);
       if (i < S.floors.length) drawFloor(S.floors[i], i, dt); else drawGhost(S.floors.length);
       g.restore();
@@ -604,7 +613,8 @@ const View = (() => {
       }
     }
   }
-  function resize() { dpr = Math.min(devicePixelRatio || 1, 2.5); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
+  let dprMax = 2.5;
+  function resize() { dpr = Math.min(devicePixelRatio || 1, dprMax); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; }
   addEventListener('resize', () => { resize(); if (Sim.S) focus(currentFloor()); });
 
   const face = (p) => `art/${model(p, jobKind(p))}-face.webp`;

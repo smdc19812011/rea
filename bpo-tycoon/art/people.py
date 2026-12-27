@@ -22,12 +22,12 @@ def load(folder):
         pick = lambda kind: files.get(f'{key}_{kind}.tga')
         for n in [n for n in nt.nodes if n.type in ('TEX_IMAGE', 'NORMAL_MAP')]:
             nt.nodes.remove(n)
-        color = pick('color')
+        color = pick('color') or pick('opacity_color')
         if not color:
             print('MISSING', name, key, list(files)); continue
         t = nt.nodes.new('ShaderNodeTexImage'); t.image = bpy.data.images.load(color)
         nt.links.new(t.outputs[0], b.inputs['Base Color'])
-        if 'opacity' in key:
+        if 'opacity' in color:
             nt.links.new(t.outputs[1], b.inputs['Alpha'])
         else:
             for l in list(b.inputs['Alpha'].links): nt.links.remove(l)

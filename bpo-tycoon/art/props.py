@@ -266,6 +266,6 @@ if __name__ == '__main__':
         if os.path.exists(p): continue
         rig._mats.clear(); reset(48)
         ITEMS[k]()
-        big = k in ('meet', 'bus', 'palm') or k.startswith('car')
+        big = k in ('meet', 'bus', 'busr', 'palm') or k.startswith('car')
         frame(260 if big else 130, 220 if big else 130, 130 if big else 65, 160 if big else 95, 3 if not big else 2.4)
         render(p); print('done', k, flush=True)

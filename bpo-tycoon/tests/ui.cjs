@@ -49,10 +49,11 @@ const url = process.env.URL || 'file://' + path.join(__dirname, '../app/src/main
   });
   assert.deepEqual(stuck, []);
   // someone called back while leaving returns to their own seat, even from another floor
-  await p.evaluate(() => { Sim.S.nextEvent = 9999; Main.setSpeed(0); while (Sim.S.hour !== 10) Sim.tick(); View.sync(true); UI.close(); Main.setSpeed(3);
+  // (the clock is held, otherwise the shift can end before the last of them has walked back)
+  await p.evaluate(() => { Sim.S.nextEvent = 9999; Main.setSpeed(0); while (Sim.S.hour !== 10) Sim.tick(); View.sync(true); UI.close(); Main.setSpeed(3); window.realTick = Sim.tick; Sim.tick = () => {};
     for (const a of View.actors.values()) if (a.h.kind === 'agent' && a.h.f === 1) { a.f = 0; [a.x, a.y] = a.id % 2 ? [4, 0] : [8, 12]; a.st = 'exit'; a.path = []; } View.sync(); });
   await p.waitForFunction(() => { const l = [...View.actors.values()].filter((a) => a.h.kind === 'agent' && a.h.f === 1); return l.length > 5 && l.filter((a) => a.f === 1 && a.st === 'home' && a.x === a.h.x && a.y === a.h.y).length > l.length * 0.8; });
-  await p.evaluate(() => Main.setSpeed(0));
+  await p.evaluate(() => { Main.setSpeed(0); Sim.tick = window.realTick; });
   // events: dialog blocks the page behind it; back button and save/resume work
   await p.evaluate(() => { Sim.S.event = 'ghost'; UI.event(D.EVENTS.find((e) => e.id === 'ghost')); });
   assert(await p.evaluate(() => document.getElementById('tabs').inert)); await p.tap('.dialog .opt >> nth=0');
