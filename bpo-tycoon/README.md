@@ -8,13 +8,15 @@ No permissions, network access, image files or third-party libraries. Open `inde
 
 | File | Holds |
 | --- | --- |
-| `data.js` | Clients, industries, roles, departments, upgrades, policies, incidents, goals. Tune the game here. |
+| `data.js` | Clients and their SLAs, industries, roles, departments, labour market, benefits, activities, upgrades, incidents, goals. Tune the game here. |
 | `sim.js` | Rules and state, no graphics. One tick is one hour. |
 | `view.js` | Animated building: floor plans, characters, pathfinding, camera. |
 | `ui.js`, `style.css` | Top bar, sheets, dialogs. |
 | `main.js` | Clock, sound, saving, start-up. |
 
 ## Build
+
+Saves from version 1.0 are upgraded on load (`upgradeSave` in `sim.js`, fixture `tests/save-1.0.json`).
 
 Needs JDK 17 or newer, Gradle 8.9+ and Android SDK platform 35 (`local.properties` with `sdk.dir=...`).
 

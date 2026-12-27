@@ -25,7 +25,14 @@ const UI = (() => {
   const face = (p) => `<img class="face" src="${View.face(p)}" alt="">`;
   const mark = (c) => `<span class="mark" style="background:${D.INDUSTRIES[c.ind].color}">${esc(c.name[0])}</span>`;
   const seg = (page, cur, opts) => `<div class="seg">${opts.map(([k, t]) => `<button ${act('view', page, k)} aria-pressed="${k === cur}">${t}</button>`).join('')}</div>`;
-  const metric = (n, v, t, ok) => `<div class="m"><span>${n}</span><i style="--v:${Math.min(100, v)}%;--t:${t}%;--c:${ok ? '#4fd092' : '#ff7b63'}"></i><span>${Math.round(v)} / ${t}</span></div>`;
+  const mmss = (v) => `${Math.floor(Math.round(v) / 60)}:${String(Math.round(v) % 60).padStart(2, '0')}`;
+  const fm = (k, v) => (k === 'aht' ? mmss(v) : Math.round(v) + '%');
+  const clauseName = (k, sec) => D.METRICS[k].name + (k === 'sl' && sec ? `, ${sec}s` : '');
+  const clauseTarget = (k, t) => (D.METRICS[k].low ? 'max ' : 'min ') + fm(k, t);
+  /* white tick = target. For limits (handle time, abandoned, attrition) staying left of the tick is good */
+  const metric = (x, sec) => { const f = x.m.low ? 62 / x.t : 1; return `<div class="m"><span>${clauseName(x.k, sec)}</span><i style="--v:${Math.min(100, x.v * f)}%;--t:${x.t * f}%;--c:${x.ok ? '#4fd092' : '#ff7b63'}"></i><span>${fm(x.k, x.v)}<small> / ${fm(x.k, x.t)}</small></span></div>`; };
+  const step = (title, sub, a, key, value, lo, hi) => `<div class="step"><div><b>${title}</b><small>${sub}</small></div><button ${act(a, key, -1)} aria-label="Lower ${title.toLowerCase()}" ${lo ? 'disabled' : ''}>−</button><span class="num">${value}</span><button ${act(a, key, 1)} aria-label="Raise ${title.toLowerCase()}" ${hi ? 'disabled' : ''}>+</button></div>`;
+  const pct = (v) => Math.round(v * 100) + '%';
   const bar = (v, c) => `<span class="bar"><i style="--v:${Math.round(v)}%;--c:${c || tone(v)}"></i></span>`;
   const risk = (key, label, sure) => `<button class="btn risk wide" ${act('arm', key)}>${armed === key ? sure : label}</button>`;
   const roleOf = (p) => (p.st === 'training' ? 'Trainee' : p.dept ? (p.role === 'head' ? `Head of ${D.DEPTS[p.dept].name}` : D.DEPTS[p.dept].job) : D.ROLES[p.role].short);
@@ -56,26 +63,32 @@ const UI = (() => {
       const I = D.INDUSTRIES[l.ind], day = Sim.freeSlots('day').length, nt = Sim.freeSlots('night').length;
       const lacking = l.need.day > day || l.need.night > nt, cert = I.cert && !Sim.has(I.cert);
       h += `<div class="card"><div class="top">${mark(l)}<div><b>${esc(l.name)}</b><div class="mute sm">${I.name}. ${I.work}</div></div></div>
-        <div class="facts"><div><b>$${l.rate.toFixed(2)}</b>per agent hour</div><div><b>${(l.need.day + l.need.night) * D.TEAM_SIZE}</b>agents, ${wants(l)}</div><div><b>${l.weeks} wk</b>term, live in ${l.ramp} days</div><div><b>${l.tgt.csat} / ${l.tgt.qa}</b>CSAT and QA targets</div></div>
+        <div class="facts"><div><b>$${l.rate.toFixed(2)}</b>per agent hour</div><div><b>${(l.need.day + l.need.night) * D.TEAM_SIZE}</b>agents, ${wants(l)}</div><div><b>${l.weeks} wk</b>term, live in ${l.ramp} days</div><div><b>${Object.keys(l.tgt).length}</b>SLA clauses</div></div>
+        <div class="sla">${Object.entries(l.tgt).map(([k, t]) => `<span>${clauseName(k, l.sec)} <b>${clauseTarget(k, t)}</b></span>`).join('')}</div>
+        ${l.bid || cert || l.sure ? '' : `<button class="opt" ${act('soften', l.id)} aria-pressed="${l.soft}"><b>${l.soft ? 'Asking for softer SLAs' : 'Ask for softer SLAs'}</b><span>Easier targets, 12 points less chance to win.</span></button>`}
         ${cert ? `<div class="note bad">Requires ${D.UPGRADES[I.cert].name}. Earn it under Site.</div>` : lacking && !l.bid ? `<div class="note">You have ${day} free day and ${nt} free night bays. You would need to fit out more seats.</div>` : ''}
         ${l.bid ? `<p class="warn">Proposal sent. Decision in ${pl(Math.max(1, l.bid.due - S.day), 'day')}.</p>` : cert ? '' : `<div class="bids">${Sim.BIDS.map((b, i) => `<button ${act('bid', l.id, i)}><b>${b.name}</b>$${(l.rate * b.mult).toFixed(2)} an hour<br><span class="num">${Math.round(Sim.winChance(l, i) * 100)}%</span> to win</button>`).join('')}</div>`}</div>`;
     }
     return ['Clients', h];
   };
-  const score = (c) => `<div class="board">${metric('Service level', c.sl, c.tgt.sl, c.sl >= c.tgt.sl - 0.5)}${metric('CSAT', c.csat, c.tgt.csat, c.csat >= c.tgt.csat - 0.5)}${metric('QA score', c.qa, c.tgt.qa, c.qa >= c.tgt.qa - 0.5)}</div>`;
+  const score = (c, all) => `<div class="board">${Sim.clauses(c).filter((x) => all || x.m.w === 1 || !x.ok).map((x) => metric(x, c.sec)).join('')}</div>`;
   P.client = (id) => {
     const S = Sim.S, c = Sim.contract(+id);
     if (!c) return ['Client', '<p>This contract has ended.</p>'];
     const I = D.INDUSTRIES[c.ind], next = c.isLive ? 7 - ((S.day - c.wkStart) % 7) : null;
     let h = `<p class="mute">${I.name}. ${I.work}. $${c.rate.toFixed(2)} per agent hour.</p>`;
-    h += c.isLive ? score(c) : `<div class="note">Goes live in ${pl(Math.max(0, c.live - S.day), 'day')}. Have a supervisor and trained agents ready by then. Head count at go-live sets your launch fee.</div>`;
+    h += c.isLive ? score(c, true) : `<div class="note">Goes live in ${pl(Math.max(0, c.live - S.day), 'day')}. Have a supervisor and trained agents ready by then. Head count at go-live sets your launch fee.</div>`;
     h += diagnose(c).map((t) => `<div class="note">${t}</div>`).join('');
-    h += `<div class="facts"><div><b class="${c.rel < 35 ? 'bad' : ''}">${Math.round(c.rel)}</b>client relationship</div><div><b>${usd(c.yday || 0)}</b>billed yesterday</div><div><b>${Math.floor(c.aht / 60)}:${String(c.aht % 60).padStart(2, '0')}</b>handle time</div><div><b>${Math.min(100, Math.round(c.occ * 100))}%</b>occupancy</div><div><b>${Math.max(0, c.end - S.day)}</b>days left</div>${next ? `<div><b>${pl(next, 'day')}</b>to next review</div>` : ''}</div>`;
+    h += `<div class="facts"><div><b class="${c.rel < 35 ? 'bad' : ''}">${Math.round(c.rel)}</b>client relationship</div><div><b>${usd(c.yday || 0)}</b>billed yesterday</div><div><b>${Math.min(100, Math.round(c.occ * 100))}%</b>occupancy</div><div><b>${Math.max(0, c.end - S.day)}</b>days left</div>${next ? `<div><b>${pl(next, 'day')}</b>to next review</div>` : ''}</div>`;
+    h += `<h3>Service agreement</h3>` + Object.entries(c.tgt).map(([k, t]) => `<div class="kv"><span>${clauseName(k, c.sec)}, ${clauseTarget(k, t)}</span><span class="mute sm">-${pct(D.METRICS[k].pen)} of the bill if missed</span></div>`).join('');
+    const hd = ts1(c);
+    h += `<h3>Account premium</h3><p class="mute sm">Extra daily pay for agents on this account only. Helps them accept offers and stay.</p>` + step('Per agent', `Costs ${usd(c.prem * hd)} a day`, 'prem', c.id, '$' + c.prem, c.prem <= 0, c.prem >= 10);
     h += `<h3>Teams</h3><ul class="tree">${orgContract(c)}</ul>`;
-    if (c.hist.length) h += `<h3>Weekly business reviews</h3>` + [...c.hist].reverse().slice(0, 6).map((r) => `<div class="kv"><span>Day ${r.d}: ${r.miss ? `<span class="bad">${pl(r.miss, 'target')} missed</span>` : '<span class="good">all targets met</span>'}</span><span class="num">${usd(r.bill + r.adj)}</span></div>`).join('');
+    if (c.hist.length) h += `<h3>Weekly business reviews</h3>` + [...c.hist].reverse().slice(0, 6).map((r) => `<div class="kv"><span>Day ${r.d}: ${r.miss ? `<span class="bad">missed ${(r.bad || []).map((k) => D.METRICS[k].name).join(', ') || pl(r.miss, 'target')}</span>` : '<span class="good">all targets met</span>'}</span><span class="num">${usd(r.bill + r.adj)}</span></div>`).join('');
     h += risk('end:' + c.id, 'End this contract', 'Tap again to end it for good');
     return [c.name, h];
   };
+  const ts1 = (c) => Sim.byRole('agent').filter((p) => p.c === c.id).length;
   function diagnose(c) {
     const out = [], ts = Sim.teamsOf(c.id), act2 = ts.reduce((a, t) => a + Sim.agentsOf(t.id).filter((p) => p.st === 'active').length, 0);
     const homeless = ts.filter((t) => t.fi == null).length;
@@ -85,6 +98,12 @@ const UI = (() => {
     if (c.isLive && act2 < ts.length * D.TEAM_SIZE * 0.85) out.push(`Only ${act2} of ${ts.length * D.TEAM_SIZE} seats have a trained agent.`);
     if (c.isLive && c.sl < c.tgt.sl && !out.length) out.push('Agents are stretched. Workforce management, incentives and agent tools raise output.');
     if (c.isLive && c.qa < c.tgt.qa && Sim.S.eff.qa < 0.7) out.push('Quality is under target. Hire more QA analysts.');
+    if (c.isLive) {
+      const miss = new Set(Sim.clauses(c).filter((x) => !x.ok).map((x) => x.k));
+      if (miss.has('attr')) out.push('Too many agents are leaving this account. Raise the account premium, or check pay and culture under People.');
+      if (miss.has('fcr') || miss.has('aht')) out.push('Agents need more skill to fix issues faster. QA coaching, longer training and the unified desktop help.');
+      if (miss.has('abn') && !miss.has('sl')) out.push('Callers hang up before anyone answers. Fill seats and cut absences.');
+    }
     return out;
   }
 
@@ -103,7 +122,7 @@ const UI = (() => {
   }
   P.people = () => {
     const S = Sim.S, v = views.people, vac = Sim.vacantLeads();
-    let h = seg('people', v, [['org', 'Org chart'], ['crew', 'Roster'], ['rules', 'Policies']]);
+    let h = seg('people', v, [['org', 'Org'], ['crew', 'Roster'], ['pay', 'Pay'], ['culture', 'Culture'], ['rules', 'Rules']]);
     if (v === 'org') {
       const cost = vac.reduce((a, s) => a + D.ROLES[s.role].hire, 0), tr = Sim.staff().filter((p) => p.st === 'training').length, open = Sim.openReqs().length;
       h += `<div class="facts"><div><b>${Sim.byRole('agent').length - tr}</b>agents ready</div><div><b>${tr}</b>in training</div><div><b>${open}</b>open agent seats</div><div><b>${vac.length}</b>leadership gaps</div></div>`;
@@ -118,36 +137,68 @@ const UI = (() => {
       h += `<li><button class="node" ${act('open', 'depts')}><span class="mark" style="background:var(--deep2)">S</span><div><b>Support departments</b><small>${pl(Sim.staff().filter((p) => p.dept).length, 'person').replace('persons', 'people')} in ${Object.keys(D.DEPTS).filter((d) => Sim.deptStaff(d).length).length} of 10 departments</small></div></button></li></ul></li></ul>`;
     } else if (v === 'crew') {
       const all = Sim.staff(), avg = all.reduce((a, p) => a + p.morale, 0) / (all.length || 1);
-      h += `<div class="facts"><div><b style="color:${ink(avg)}">${Math.round(avg)}</b>average morale</div><div><b>${(S.attr * 30 * 100).toFixed(0)}%</b>monthly attrition</div><div><b>${all.filter((p) => p.out).length}</b>absent today</div><div><b>${S.leftTotal}</b>resigned so far</div></div><h3>Most at risk of leaving</h3>`;
-      h += [...all].filter((p) => p.st === 'active').sort((a, b) => a.morale - b.morale).slice(0, 40).map((p) => `<button class="per" ${act('page', 'person', p.id)}>${face(p)}<div><b class="nm">${esc(p.name)}</b><div class="mute sm">${roleOf(p)}, skill ${Math.round(p.skill)}</div></div><span class="num" style="color:${ink(p.morale)}">${Math.round(p.morale)}</span></button>`).join('');
-    } else {
+      h += `<div class="facts"><div><b style="color:${ink(avg)}">${Math.round(avg)}</b>average morale</div><div><b>${(S.attr * 30 * 100).toFixed(0)}%</b>monthly attrition</div><div><b>${all.filter((p) => p.out).length}</b>absent today</div><div><b>${S.leftTotal}</b>resigned so far</div></div><h3>Most at risk of leaving</h3><p class="mute sm">The number is the chance of staying 30 more days.</p>`;
+      h += [...all].filter((p) => p.st === 'active').map((p) => [p, Sim.stays(p, 30)]).sort((a, b) => a[1] - b[1]).slice(0, 40).map(([p, st]) => `<button class="per" ${act('page', 'person', p.id)}>${face(p)}<div><b class="nm">${esc(p.name)}</b><div class="mute sm">${roleOf(p)}. Morale ${Math.round(p.morale)}, engagement ${Math.round(p.eng)}</div></div><span class="num" style="color:${ink(st * 100 - 25)}">${pct(st)}</span></button>`).join('');
+    } else if (v === 'pay') h += payPage();
+    else if (v === 'culture') h += culturePage();
+    else {
       h += `<button class="opt" ${act('auto')} aria-pressed="${S.policy.auto}"><b>Automatic agent hiring: ${S.policy.auto ? 'on' : 'off'}</b><span>Recruiters fill every open agent seat as fast as they can.</span></button>`;
-      for (const [k, p] of Object.entries(D.POLICIES)) h += `<h3>${p.name}</h3>` + p.opts.map((o, i) => `<button class="opt" ${act('policy', k, i)} aria-pressed="${S.policy[k] === i}"><b>${o.name}</b><span>${o.does}</span></button>`).join('');
+      for (const [k, p] of Object.entries(D.POLICIES)) if (k !== 'nd' && k !== 'bonus') h += `<h3>${p.name}</h3>` + p.opts.map((o, i) => `<button class="opt" ${act('policy', k, i)} aria-pressed="${S.policy[k] === i}"><b>${o.name}</b><span>${o.does}</span></button>`).join('');
     }
     return ['People', h];
   };
+  const choice = (k) => `<h3>${D.POLICIES[k].name}</h3>` + D.POLICIES[k].opts.map((o, i) => `<button class="opt" ${act('policy', k, i)} aria-pressed="${Sim.S.policy[k] === i}"><b>${o.name}</b><span>${o.does}</span></button>`).join('');
+  const wbar = (n, v, max, c) => `<div class="wb"><span>${n}</span><i style="--v:${(v / max * 100).toFixed(1)}%;--c:${c}"></i><b class="num">$${v.toFixed(2)}</b></div>`;
+  function payPage() {
+    const S = Sim.S, f = Sim.forecast(), base = D.ROLES.agent.pay, offer = base * S.pay.agent, mk = base * S.mkt.wage, lc = Sim.livingCost(), max = Math.max(offer, mk, lc) * 1.08;
+    const old = S.mkt.hist.at(-5) || S.mkt.hist[0], up = (i, now) => { const d = (now / old[i] - 1) * 100; return `${d < 0 ? 'down' : 'up'} ${Math.abs(d).toFixed(1)}%`; };
+    let h = `<h3>Labour market today</h3>${wbar('Your agent pay', offer, max, 'var(--deep)')}${wbar('Market pay', mk, max, '#d8432b')}${wbar('Cost of living', lc, max, '#8a6d3b')}
+      <p class="mute sm">Per day. ${S.mkt.hist.length > 1 ? `Over the last month market pay is ${up(1, S.mkt.wage)} and living costs are ${up(2, S.mkt.col)}.` : 'Both move every week.'}</p>`;
+    h += `<div class="facts"><div><b style="color:${ink(f.accept * 100 - 8)}">${pct(f.accept)}</b>of offers accepted</div><div><b style="color:${ink(f.stay90 * 100)}">${pct(f.stay90)}</b>stay 90 days</div><div><b>${pct(f.attr)}</b>monthly attrition</div><div><b>${f.comfort.toFixed(2)}×</b>pay over living cost</div></div><p class="mute sm">Predicted from the settings on this page. Change something and watch these move.</p>`;
+    h += `<h3>Pay scale</h3>` + Object.entries(D.PAY_GROUPS).map(([k, g]) => { const gap = Math.round((S.pay[k] / S.mkt.wage - 1) * 100); return step(g.name, `${gap === 0 ? 'At market' : gap > 0 ? `${gap}% above market` : `<span class="bad">${-gap}% below market</span>`}${k === 'agent' ? '' : `, ${D.ROLES[g.show].short.toLowerCase()} rate`}`, 'pay', k, '$' + (D.ROLES[g.show].pay * S.pay[k]).toFixed(0), k === 'agent' ? offer - base * D.MARKET.step < D.MARKET.minWage - 0.3 : S.pay[k] - D.MARKET.step < 0.8, S.pay[k] + D.MARKET.step > D.MARKET.max); }).join('') + `<p class="mute sm">Applies to everyone in the group at once. Pay cuts hurt morale right away. The minimum wage is $${D.MARKET.minWage}.</p>`;
+    const t = { offers: 0, yes: 0, pay: 0, living: 0, night: 0, other: 0 }; S.funnel.forEach((x) => { for (const k in t) t[k] += x[k]; });
+    h += `<h3>Offers in the last two weeks</h3>`;
+    h += t.offers ? `<p>${t.yes} of ${pl(t.offers, 'offer')} accepted.</p>` + [['pay', 'Better pay elsewhere'], ['living', 'Pay does not cover living costs'], ['night', 'Did not want nights'], ['other', 'Other reasons']].filter(([k]) => t[k]).map(([k, n]) => `<div class="kv"><span>${n}</span><span class="num">${t[k]}</span></div>`).join('') : '<p class="mute">No offers made yet.</p>';
+    h += choice('nd') + choice('bonus') + `<h3>Benefits and bonuses</h3>` + Object.entries(D.BENEFITS).map(([k, b]) => { const n = b.who === 'all' ? Sim.headcount() : Sim.byRole('agent').length; return `<button class="opt" ${act('benefit', k)} aria-pressed="${!!S.ben[k]}"><b>${b.name}: ${S.ben[k] ? 'on' : 'off'}</b><span>${b.does}${b.per ? ` ${usd(b.per * n)} a day now.` : ''}</span></button>`; }).join('');
+    return h;
+  }
+  function culturePage() {
+    const S = Sim.S, all = Sim.staff().filter((p) => p.st === 'active'), eng = Sim.average('eng'), enps = Math.round((all.filter((p) => p.eng >= 70).length - all.filter((p) => p.eng < 45).length) / (all.length || 1) * 100), keep = Sim.retention();
+    let h = `<div class="facts"><div><b style="color:${ink(eng)}">${Math.round(eng)}</b>engagement</div><div><b>${enps > 0 ? '+' : ''}${enps}</b>employee net promoter score</div><div><b style="color:${ink(keep * 100)}">${pct(keep)}</b>expected to stay 90 days</div><div><b>${pct(S.attr * 30)}</b>monthly attrition</div></div>`;
+    const drivers = (fn) => { const t = {}; for (const p of all) for (const [n, v] of fn(p)) t[n] = (t[n] || 0) + v; return Object.entries(t).map(([n, v]) => [n, v / all.length]).filter((x) => Math.abs(x[1]) >= 0.5).sort((a, b) => b[1] - a[1]); };
+    const list = (d) => d.map(([n, v]) => `<div class="kv"><span>${n}</span><span class="num ${v < 0 ? 'bad' : 'good'}">${v > 0 ? '+' : ''}${v.toFixed(0) === '-0' ? '0' : v.toFixed(0)}</span></div>`).join('') || '<p class="mute">Nothing stands out yet.</p>';
+    h += `<h3>Engagement activities</h3><button class="opt" ${act('autoact')} aria-pressed="${S.autoAct}"><b>Let HR run the calendar: ${S.autoAct ? 'on' : 'off'}</b><span>One activity a week, within budget. Needs HR staff.</span></button>`;
+    h += Object.entries(D.ACTIVITIES).map(([k, a]) => { const w = Sim.activityWait(k), c = a.per * Sim.headcount(); return `<button class="opt" ${act('activity', k)} ${w || c > S.cash ? 'disabled' : ''}><b>${a.name}</b><span>${a.does}</span><span>${w ? `Fresh again in ${pl(w, 'day')}` : c ? usd(c) : 'Free'}</span></button>`; }).join('');
+    h += `<h3>What drives engagement</h3>${list(drivers(Sim.engFactors))}<h3>What drives morale</h3>${list(drivers(Sim.moraleFactors))}`;
+    const ex = {}; S.exits.forEach((x) => { ex[x.why] = (ex[x.why] || 0) + 1; }); const top = Object.entries(ex).sort((a, b) => b[1] - a[1]);
+    h += `<h3>Exit interviews, last 30 days</h3>` + (top.length ? top.map(([k, n]) => `<div style="margin:9px 0"><div class="kv" style="border:0;padding:0 0 3px"><span>${D.EXITS[k]}</span><span class="num">${n}</span></div>${bar(n / top[0][1] * 100, 'var(--deep2)')}</div>`).join('') : '<p class="mute">Nobody has resigned.</p>');
+    return h;
+  }
   const statRow = (n, v) => `<div style="margin:8px 0"><div class="kv" style="border:0;padding:0 0 3px"><span>${n}</span><span class="num">${Math.round(v)}</span></div>${bar(v)}</div>`;
   P.person = (id) => {
     const p = Sim.S.staff[id];
     if (!p) return ['Former employee', '<p>They no longer work here.</p>'];
     const c = p.c && Sim.contract(p.c), sh = Sim.shiftOf(p), tr = D.TRAITS[p.trait];
     let h = `<div class="top">${face(p)}<div><b>${roleOf(p)}</b><div class="mute sm">${c ? esc(c.name) + ', ' : ''}${D.SHIFTS[sh].name.toLowerCase()} shift, ${D.SHIFTS[sh].label}</div></div></div>`;
-    h += statRow('Skill', p.skill) + statRow('Morale', p.morale);
-    h += `<div class="facts"><div><b>${usd(Sim.payOf(p))}</b>per day</div><div><b>${Math.max(0, Sim.S.day - p.since)}</b>days here</div><div><b>${p.st === 'training' ? 'Training' : p.out ? 'Absent' : Sim.onSite(p) ? 'On shift' : 'Off shift'}</b>right now</div></div>`;
+    h += statRow('Skill', p.skill) + statRow('Morale', p.morale) + statRow('Engagement', p.eng);
+    h += `<div class="facts"><div><b>${usd(Sim.payOf(p))}</b>per day</div><div><b>${Math.max(0, Sim.S.day - p.since)}</b>days here</div><div><b>${pct(Sim.stays(p, 30))}</b>likely to stay 30 days</div><div><b>${p.st === 'training' ? 'Training' : p.out ? 'Absent' : Sim.onSite(p) ? 'On shift' : 'Off shift'}</b>right now</div></div>`;
     if (tr && p.role !== 'agent') h += `<div class="note go"><b>${tr.name}.</b> ${tr.does}.</div>`;
+    const why = Sim.quitParts(p).filter(([k, v]) => k !== 'life' && v > 0.0008).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => D.EXITS[k].toLowerCase());
+    if (why.length) h += `<div class="note">Could leave over: ${why.join(' and ')}.</div>`;
     const goal = Sim.moraleTarget(p);
     if (p.st === 'active') h += `<p class="mute">${goal > p.morale + 4 ? 'Morale is improving under current policies.' : goal < p.morale - 4 ? 'Morale is sliding. Check pay, workload and who leads the team.' : 'Morale is steady.'}</p>`;
     h += risk('fire:' + p.id, 'Let this person go', `Tap again. Severance is ${usd(Sim.payOf(p) * 5)}`);
     return [p.name, h];
   };
-  const candRow = (p, i, a, args, cost) => { const t = D.TRAITS[p.trait]; return `<div class="card"><div class="top">${face(p)}<div><b>${esc(p.name)}</b><div class="mute sm">${t ? `${t.name}. ${t.does}.` : ''} ${usd(D.ROLES[p.role].pay * p.ask)} a day</div></div><span class="num" style="font-size:24px;color:${ink(p.skill)}">${Math.round(p.skill)}</span></div><button class="btn wide ${cost > Sim.S.cash ? '' : 'alt'}" ${act(a, ...args, i)} ${cost > Sim.S.cash ? 'disabled' : ''}>Hire for ${usd(cost)}</button></div>`; };
+  const candRow = (p, i, a, args, cost) => { const t = D.TRAITS[p.trait]; return `<div class="card"><div class="top">${face(p)}<div><b>${esc(p.name)}</b><div class="mute sm">${t ? `${t.name}. ${t.does}.` : ''} ${usd(Sim.payOf(p))} a day, ${pct(Sim.leadAccept(p))} likely to accept</div></div><span class="num" style="font-size:24px;color:${ink(p.skill)}">${Math.round(p.skill)}</span></div><button class="btn wide ${cost > Sim.S.cash ? '' : 'alt'}" ${act(a, ...args, i)} ${cost > Sim.S.cash ? 'disabled' : ''}>Hire for ${usd(cost)}</button></div>`; };
+  const none = '<p class="mute">No more candidates today. New ones arrive tomorrow. Pay closer to market gets more people to say yes.</p>';
   P.fill = (key) => {
     const s = Sim.slots().find((x) => x.key === key);
     if (!s || s.who) return ['Vacancy', '<p>This position has been filled.</p>'];
     const c = s.c && Sim.contract(s.c), up = Sim.promotable(s.role);
     let h = `<p class="mute">${D.ROLES[s.role].name}${c ? ' for ' + esc(c.name) : ''}. The number is skill.</p><h3>Promote from within</h3>`;
     h += up.length ? up.map((p) => `<div class="card"><div class="top">${face(p)}<div><b>${esc(p.name)}</b><div class="mute sm">${roleOf(p)}, ${Sim.S.day - p.since} days here</div></div><span class="num" style="font-size:24px;color:${ink(p.skill)}">${Math.round(p.skill)}</span></div><button class="btn alt wide" ${act('promote', key, p.id)}>Promote, free</button></div>`).join('') : '<p class="mute">Nobody one level down has reached skill 55 yet.</p>';
-    h += `<h3>Outside candidates today</h3>` + Sim.candidates(s.role).map((p, i) => candRow(p, i, 'hire', [key], D.ROLES[s.role].hire)).join('');
+    h += `<h3>Outside candidates today</h3>` + (Sim.candidates(s.role).length ? '' : none) + Sim.candidates(s.role).map((p, i) => candRow(p, i, 'hire', [key], D.ROLES[s.role].hire)).join('');
     return [D.ROLES[s.role].short, h];
   };
 
@@ -166,7 +217,7 @@ const UI = (() => {
     h += ps.map((p) => `<button class="per" ${act('page', 'person', p.id)}>${face(p)}<div><b class="nm">${esc(p.name)}</b><div class="mute sm">${roleOf(p)}</div></div><span class="num" style="color:${ink(p.skill)}">${Math.round(p.skill)}</span></button>`).join('');
     if (full) h += `<p class="mute">This department is full.</p>`;
     else {
-      h += `<h3>Hire a specialist</h3>` + Sim.candidates('staff', d).map((p, i) => candRow(p, i, 'hiredept', [d, 'staff'], D.ROLES.staff.hire)).join('');
+      h += `<h3>Hire a specialist</h3>` + (Sim.candidates('staff', d).length ? '' : none) + Sim.candidates('staff', d).map((p, i) => candRow(p, i, 'hiredept', [d, 'staff'], D.ROLES.staff.hire)).join('');
       if (!head) h += `<h3>Appoint a department head</h3><p class="mute">Lifts the whole department by a quarter.</p>` + Sim.candidates('head', d).map((p, i) => candRow(p, i, 'hiredept', [d, 'head'], D.ROLES.head.hire)).join('');
     }
     return [x.name, h];
@@ -212,7 +263,7 @@ const UI = (() => {
     return [`Floor ${f.n}, bay ${+pi + 1}`, h];
   };
 
-  const BOOK = { revenue: 'Client billing', grants: 'Head office grants', loan: 'Loans', wages: 'Wages', hiring: 'Hiring and severance', rent: 'Rent and power', upkeep: 'Upgrades running cost', capex: 'Construction and equipment', events: 'Incidents', penalties: 'Client penalties', interest: 'Loan interest' };
+  const BOOK = { revenue: 'Client billing', grants: 'Head office grants', loan: 'Loans', wages: 'Wages', benefits: 'Benefits and bonuses', engage: 'Engagement activities', hiring: 'Hiring and severance', rent: 'Rent and power', upkeep: 'Upgrades running cost', capex: 'Construction and equipment', events: 'Incidents', penalties: 'Client penalties', interest: 'Loan interest' };
   P.money = () => {
     const S = Sim.S, cap = Sim.loanCap(), hist = S.history.slice(-30);
     let h = `<div class="facts"><div><b class="${S.cash < 0 ? 'bad' : ''}">${short(S.cash)}</b>cash</div><div><b>${usd(S.loan)}</b>borrowed</div><div><b>${usd(cap)}</b>credit limit</div></div>`;
@@ -234,7 +285,9 @@ const UI = (() => {
     return ['Goals from head office', D.GOALS.map((x) => `<div class="card"><div class="top"><div><b class="${S.goals.includes(x.id) ? 'mute' : ''}">${x.t}</b><div class="sm mute">${S.goals.includes(x.id) ? 'Done' : x === nx ? x.how : ''}</div></div><span class="num ${S.goals.includes(x.id) ? 'mute' : 'good'}" style="font-size:19px">${usd(x.r)}</span></div></div>`).join('')];
   };
   P.help = () => ['Help and settings', `<h3>How the business works</h3>
-    <p>Clients pay for every hour a trained agent spends on their phones. You pay for people, seats and support. Each week the client checks three targets: service level, CSAT and QA. Miss them and you pay penalties. Miss them badly and the client leaves.</p>
+    <p>Clients pay for every hour a trained agent spends on their phones. You pay for people, seats and support. Every client signs its own service agreement and checks it each week. Each missed clause costs you part of the bill. Miss them badly and the client leaves.</p>
+    <h3>Keeping people</h3>
+    <p>Market pay and living costs rise every week. Fall behind and applicants say no, then your best agents leave. Raise pay, add benefits or run activities under People.</p>
     <h3>Your first two weeks</h3>
     <p>1. Win the first request under Clients.<br>2. Fill the leadership gaps under People.<br>3. Let recruiters and trainers bring in 12 agents.<br>4. Add QA, workforce management and IT under Support.<br>5. Bid for the next client only when you have a free bay.</p>
     <h3>Reading the office</h3>
@@ -265,11 +318,13 @@ const UI = (() => {
     open: (a) => (stack.length === 1 && stack[0].p === a ? close() : open(a)), page: (p, a, b) => page(p, a, b), close, back,
     view: (p, v) => { views[p] = v; stack.at(-1).y = 0; $('body').scrollTop = 0; },
     bid: (id, b) => { if (Sim.bid(+id, +b)) Sound.play('tap'); }, offer: (id, y) => Sim.answerOffer(+id, y === '1'),
-    fill: () => { const n = Sim.fillAllLeads(); if (!n) toast('Not enough cash to hire.', 'bad'); },
+    fill: () => { const n = Sim.fillAllLeads(); if (!n) toast('Nobody could be hired. Check cash, or try again tomorrow.', 'bad'); },
     promote: (k, id) => { if (Sim.promote(k, +id)) { Sound.play('win'); stack.pop(); } },
     hire: (k, i) => { const s = Sim.slots().find((x) => x.key === k); if (s && Sim.hireLead(k, Sim.candidates(s.role)[+i])) stack.pop(); },
     hiredept: (d, r, i) => Sim.hireDept(d, Sim.candidates(r, d)[+i]),
     policy: (k, i) => { Sim.S.policy[k] = +i; if (k === 'share') Sim.placeTeams(); }, auto: () => { Sim.S.policy.auto = !Sim.S.policy.auto; },
+    pay: (g, d) => { Sim.setPay(g, +d); }, prem: (id, d) => { const c = Sim.contract(+id); if (c) c.prem = Sim.clamp(c.prem + +d, 0, 10); },
+    benefit: (k) => { Sim.S.ben[k] = !Sim.S.ben[k]; }, autoact: () => { Sim.S.autoAct = !Sim.S.autoAct; }, activity: (k) => { if (Sim.runActivity(k)) Sound.play('win'); }, soften: (id) => Sim.soften(+id),
     build: () => { if (Sim.buildFloor()) { close(); View.focus(Sim.S.floors.length - 1); Sound.play('win'); } },
     fit: (f, p) => { if (Sim.fitPod(+f, +p)) { Sound.play('win'); View.focus(+f); } },
     upgrade: (u) => { if (Sim.buyUpgrade(u)) Sound.play('win'); },
@@ -303,7 +358,7 @@ const UI = (() => {
     const S = Sim.S;
     return {
       clients: S.contracts.filter((c) => c.offer).length + S.leads.filter((l) => !l.bid && Sim.winChance(l, 1) > 0).length,
-      people: Sim.vacantLeads().length,
+      people: Sim.vacantLeads().length + (S.pay.agent < S.mkt.wage * 0.95 ? 1 : 0),
       depts: Object.keys(D.DEPTS).filter((d) => Sim.deptStaff(d).length < Sim.deptNeed(d)).length,
       site: S.teams.filter((t) => t.fi == null).length,
       money: S.red ? 1 : 0,
@@ -340,6 +395,7 @@ const UI = (() => {
   function effects(fx) {
     const out = [], c = Sim.fxCash(fx), s = (n) => (n > 0 ? '+' : '') + n;
     if (c) out.push(`Costs ${usd(-c)}`);
+    if (fx.eng) out.push(`engagement ${s(fx.eng)}`); if (fx.mkt) out.push(`market pay up ${Math.round(fx.mkt * 100)}%`); if (fx.col) out.push(`cost of living up ${Math.round(fx.col * 100)}%`);
     if (fx.morale) out.push(`morale ${s(fx.morale)}`); if (fx.rel) out.push(`client relations ${s(fx.rel)}`); if (fx.rep) out.push(`reputation ${s(fx.rep)}`);
     if (fx.absent) out.push(`${Math.round(fx.absent * 100)}% more absences tomorrow`); if (fx.outage) out.push(`phones down ${pl(fx.outage, 'hour')}`);
     if (fx.quit) out.push('some agents leave'); if (fx.skill) out.push('agents learn from it'); if (fx.wear) out.push('cleaner floors');

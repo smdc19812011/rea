@@ -41,6 +41,7 @@ const Main = (() => {
   Sim.on((type, x) => {
     if (!playing || quiet) return;
     if (type === 'log') { UI.toast(x.text, x.tone, x.go); if (x.tone === 'bad') Sound.play('bad'); }
+    if (type === 'party') View.party(x.gain > 0);
     if (type === 'goal') Sound.play('win', 0.07);
     if (type === 'hour') { View.sync(); UI.hud(); if (Sim.S.hour % 3 === 0 || speed === 1) UI.refresh(); if (speed === 1 && Sim.S.contracts.some((c) => c.isLive) && Math.random() < 0.3) Sound.play('ring', 0.012); }
     if (type === 'day') save();

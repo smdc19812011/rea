@@ -14,10 +14,10 @@ const url = process.env.URL || 'file://' + path.join(__dirname, '../app/src/main
   await p.waitForFunction(() => Sim.S.contracts.length === 1);
   await p.tap('[aria-label="Pause"]');
   await tab('People'); await p.tap('#body .node.open >> nth=0'); await p.tap('#body >> text=/^Hire for/ >> nth=0');
-  await tab('People'); await p.tap('text=/^Fill .* for me/');
+  await tab('People'); for (let i = 0; i < 6 && await p.locator('text=/^Fill .* for me/').count(); i++) { await p.tap('text=/^Fill .* for me/'); await p.evaluate(() => { Sim.S.cands = {}; }); }
   assert.equal(await p.evaluate(() => Sim.vacantLeads().length), 0);
   assert(await p.evaluate(() => document.getElementById('body').textContent.includes('<b>X</b>')), 'site name is shown as text');
-  await tab('Support'); await p.tap('#body .node >> nth=3'); await p.tap('#body >> text=/^Hire for/ >> nth=0');
+  await tab('Support'); await p.tap('#body .node >> nth=3'); for (let i = 0; i < 3 && !(await p.evaluate(() => Sim.deptStaff('qa').length)); i++) await p.tap('#body >> text=/^Hire for/ >> nth=0'); // candidates may decline
   assert(await p.evaluate(() => Sim.deptStaff('qa').length === 1));
   await p.evaluate(() => { for (let i = 0; i < 24 * 14; i++) { if (Sim.S.event) UI.closeModal(), Sim.answerEvent(0); Sim.tick(); } if (Sim.S.event) UI.closeModal(), Sim.answerEvent(0); });
   const live = await p.evaluate(() => ({ live: Sim.S.contracts[0]?.isLive, agents: Sim.byRole('agent').length, goals: Sim.S.goals }));
@@ -28,6 +28,17 @@ const url = process.env.URL || 'file://' + path.join(__dirname, '../app/src/main
     const w = await p.evaluate(() => { const s = document.getElementById('body'); return [s.scrollWidth - s.clientWidth, /undefined|NaN|\[object/.test(s.textContent)]; });
     assert(w[0] <= 0 && !w[1], `${t} ${w}`);
   }
+  await tab('People');
+  const clean = async (n) => { const w = await p.evaluate(() => { const s = document.getElementById('body'); return [s.scrollWidth - s.clientWidth, /undefined|NaN|\[object/.test(s.textContent)]; }); assert(w[0] <= 0 && !w[1], `${n} ${w}`); };
+  for (const v of ['Roster', 'Culture', 'Rules', 'Pay']) { await p.tap(`.seg >> text=${v}`); await clean(v); }
+  const f0 = await p.evaluate(() => Sim.forecast()); await p.tap('[aria-label="Raise agents"]'); await p.tap('[aria-label="Raise agents"]');
+  const f1 = await p.evaluate(() => Sim.forecast()); assert(f1.accept > f0.accept && f1.stay90 > f0.stay90, 'higher pay predicts better hiring and retention');
+  await p.tap('#body >> text=/^Health insurance/'); assert(await p.evaluate(() => Sim.S.ben.hmo === true));
+  await p.tap('.seg >> text=Culture'); await p.tap('#body >> text=Pizza on the floor'); assert(await p.evaluate(() => Sim.activityWait('pizza') === 6 && Sim.S.fun > 0));
+  await tab('Clients'); await p.tap('#body .node >> nth=0'); await clean('client'); await p.tap('[aria-label="Raise per agent"]'); assert(await p.evaluate(() => Sim.S.contracts[0].prem === 1));
+  // a version 1.0 save still loads and plays on
+  const oldSave = require('fs').readFileSync(path.join(__dirname, 'save-1.0.json'), 'utf8');
+  await p.evaluate((o) => { const now = Sim.save(); Sim.load(o); for (let i = 0; i < 24 * 20; i++) { if (Sim.S.event) Sim.answerEvent(0); Sim.tick(); } if (!Number.isFinite(Sim.S.cash) || Sim.S.policy.pay !== undefined || !Sim.staff().every((q) => q.eng >= 0)) throw new Error('old save broke'); Sim.load(now); UI.closeModal(); }, oldSave);
   // every seat on every floor is reachable from the elevator
   const stuck = await p.evaluate(() => {
     const bad = []; Sim.S.floors[1].pods.forEach((x) => { x.fit = true; });
@@ -37,6 +48,11 @@ const url = process.env.URL || 'file://' + path.join(__dirname, '../app/src/main
     return bad;
   });
   assert.deepEqual(stuck, []);
+  // someone called back while leaving returns to their own seat, even from another floor
+  await p.evaluate(() => { Sim.S.nextEvent = 9999; Main.setSpeed(0); while (Sim.S.hour !== 10) Sim.tick(); View.sync(true); UI.close(); Main.setSpeed(3);
+    for (const a of View.actors.values()) if (a.h.kind === 'agent' && a.h.f === 1) { a.f = 0; [a.x, a.y] = a.id % 2 ? [4, 0] : [8, 12]; a.st = 'exit'; a.path = []; } View.sync(); });
+  await p.waitForFunction(() => { const l = [...View.actors.values()].filter((a) => a.h.kind === 'agent' && a.h.f === 1); return l.length > 5 && l.filter((a) => a.f === 1 && a.st === 'home' && a.x === a.h.x && a.y === a.h.y).length > l.length * 0.8; });
+  await p.evaluate(() => Main.setSpeed(0));
   // events: dialog blocks the page behind it; back button and save/resume work
   await p.evaluate(() => { Sim.S.event = 'ghost'; UI.event(D.EVENTS.find((e) => e.id === 'ghost')); });
   assert(await p.evaluate(() => document.getElementById('tabs').inert)); await p.tap('.dialog .opt >> nth=0');

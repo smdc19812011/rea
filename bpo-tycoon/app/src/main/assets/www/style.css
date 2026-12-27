@@ -65,7 +65,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .mute{color:var(--mute)}.sm{font-size:14.5px}.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}
 .num{font-family:var(--num);font-weight:700;font-variant-numeric:tabular-nums}
 .seg{display:flex;gap:4px;background:var(--wash);border-radius:11px;padding:3px;margin-bottom:12px}
-.seg button{flex:1;min-height:42px;border-radius:9px;font-weight:600;font-size:15px}.seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #06283030;color:var(--deep)}
+.seg button{flex:1 1 auto;padding:0 4px;min-height:42px;border-radius:9px;font-weight:600;font-size:15px}.seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #06283030;color:var(--deep)}
 .btn{min-height:46px;border-radius:11px;padding:8px 16px;background:var(--deep);color:#fff;font-weight:600;line-height:1.2}
 .btn.alt{background:var(--wash);color:var(--deep)}.btn.hot{background:var(--coral)}.btn.risk{background:#fbe9e6;color:var(--bad)}
 .btn:disabled{background:#e4e9e8;color:#6a7a7e;cursor:default}
@@ -79,12 +79,17 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px 12px;margin:10px 0}
 .facts div{font-size:14px;color:var(--mute);line-height:1.25}.facts b{display:block;color:var(--ink);font:700 21px/1.1 var(--num)}
 .facts:has(>:nth-child(4):last-child){grid-template-columns:1fr 1fr}
+.m small{font-size:14px;color:#a9d4d3}
+.sla{display:flex;flex-wrap:wrap;gap:6px}.sla span{background:var(--wash);border-radius:8px;padding:5px 9px;font-size:14px;line-height:1.3}.sla b{font-weight:600}
+.step{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:9px 0}.step>div{flex:1;line-height:1.25}.step b{font-weight:600}.step small{display:block;font-size:14px;color:var(--mute)}
+.step button{width:46px;height:46px;border-radius:11px;background:var(--wash);color:var(--deep);font:700 26px/1 var(--num);flex:none}.step button:disabled{opacity:.4}.step .num{font-size:22px;min-width:46px;text-align:center}
+.wb{display:grid;grid-template-columns:112px 1fr 58px;gap:8px;align-items:center;margin:7px 0;font-size:15px}.wb i{height:16px;border-radius:4px;background:linear-gradient(var(--c),var(--c)) 0/var(--v) 100% no-repeat}.wb .num{font-size:18px;text-align:right}
 .bids{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
 .bids button{background:var(--wash);border-radius:11px;padding:9px 4px;min-height:66px;line-height:1.25;font-size:14px}
 .bids button b{display:block;font-size:15px;font-weight:600}.bids button .num{font-size:18px;color:var(--deep)}
 .bids button:disabled{opacity:.55}
 .board{background:var(--deep);border-radius:12px;padding:10px 12px;margin:10px 0;color:#fff;display:grid;gap:7px}
-.m{display:grid;grid-template-columns:104px 1fr 88px;gap:8px;align-items:center;font-size:14.5px}
+.m{display:grid;grid-template-columns:118px 1fr 92px;gap:8px;align-items:center;font-size:14.5px}
 .m i{height:9px;background:#13505b;border-radius:5px;position:relative;display:block}
 .m i::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:var(--c);border-radius:5px}
 .m i::after{content:"";position:absolute;left:var(--t);top:-3px;bottom:-3px;width:2px;background:#fff}
@@ -111,7 +116,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .bays .raw{background:none;border:2px dashed #a9b8bb}
 .note{background:#fff3dc;border-radius:12px;padding:11px 14px;margin:8px 0;font-size:15.5px;line-height:1.35}
 .note.bad{background:#fbe9e6;color:var(--ink)}.note.go{background:#e0f2ea}
-.kv{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line)}.kv .num{font-size:18px}
+.kv{display:flex;gap:12px;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line)}.kv .num{font-size:18px}
 .kv.total{border-top:2px solid var(--ink);font-weight:600}
 .chart{width:100%;height:150px;display:block;margin:6px 0 2px}
 .chart text{font:500 13px Barlow,sans-serif;fill:var(--mute);stroke:none}

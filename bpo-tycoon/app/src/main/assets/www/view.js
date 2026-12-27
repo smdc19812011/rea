@@ -302,8 +302,7 @@ const View = (() => {
         const moved = a.h.f !== h.f || a.h.x !== h.x || a.h.y !== h.y;
         const wasLeaving = a.st === 'exit';
         a.h = h;
-        if (moved && a.f !== h.f) { if (speed >= 8) { a.f = h.f; a.x = h.x; a.y = h.y; a.st = 'home'; a.path = null; } else { a.st = 'lift'; route(a, ...LIFT); } }
-        else if (moved || wasLeaving) goHome(a);
+        if (moved || wasLeaving) goHome(a);
       }
     }
     for (const [id, a] of actors) {
@@ -316,7 +315,12 @@ const View = (() => {
     a.path = path(a.f, a.x, a.y, x, y);
     if (!a.path) { a.path = []; a.x = x; a.y = y; }
   }
-  function goHome(a) { a.st = 'gohome'; route(a, a.h.x, a.h.y); }
+  /* the seat may be on another floor, so the lift always comes first in that case */
+  function goHome(a) {
+    if (a.f === a.h.f) { a.st = 'gohome'; route(a, a.h.x, a.h.y); }
+    else if (speed >= 8) { a.f = a.h.f; a.x = a.h.x; a.y = a.h.y; a.st = 'home'; a.path = null; }
+    else { a.st = 'lift'; route(a, ...LIFT); }
+  }
   function bubble(a, kind, t = 2.2) { a.bub = kind; a.bt = t; }
   function wander(a) {
     const f = Sim.S.floors[a.f], h = a.h;
@@ -331,7 +335,7 @@ const View = (() => {
   function step(a, dt) {
     if (a.bt > 0 && (a.bt -= dt) <= 0) a.bub = null;
     if (a.wait > 0) { a.wait -= dt; return; }
-    if (a.path && a.path.length) {
+    if (a.path) { /* an empty path means already there, which still counts as arriving */
       let left = dt * (a.kindSpeed || 3.4) * (speed >= 3 ? 2.1 : 1);
       while (left > 0 && a.path.length) {
         const [tx, ty] = a.path[0], dx = tx - a.x, dy = ty - a.y, d = Math.hypot(dx, dy);
@@ -364,7 +368,7 @@ const View = (() => {
       }
       a.t = rand(5, 16);
     } else if (a.st === 'roam') {
-      if (h.roam === 'tour') { if (a.tours-- > 0) wander(a); else if (a.f !== h.f) { a.st = 'lift'; route(a, ...LIFT); } else goHome(a); }
+      if (h.roam === 'tour') { if (a.tours-- > 0) wander(a); else goHome(a); }
       else if (Math.random() < (h.sit ? 0.45 : 0.15)) goHome(a); else wander(a);
       if (!a.path) a.t = 1;
     } else goHome(a);
@@ -469,7 +473,8 @@ const View = (() => {
   const stars = Array.from({ length: 60 }, () => [Math.random(), Math.random() * 0.7, Math.random() * 1.2 + 0.4]);
   const towers = Array.from({ length: 16 }, (_, i) => ({ x: i * 78 - 620, w: 44 + ((i * 37) % 40), h: 120 + ((i * 71) % 230), s: i }));
   const cars = [{ x: -500, v: 60, k: 'jeep' }, { x: 100, v: 90, k: 'car', c: '#e2553d' }, { x: 420, v: 74, k: 'car', c: '#f4f1ea' }, { x: 700, v: -82, k: 'car', c: '#0f7c86' }, { x: 200, v: -58, k: 'bus' }];
-  let rain = 0;
+  let rain = 0, party = 0;
+  const CONFETTI = ['#e2553d', '#f0c75e', '#0f7c86', '#9cbf7f', '#c9a3cf'];
   const lit = [];
 
   function drawBackdrop(dt) {
@@ -677,6 +682,11 @@ const View = (() => {
       for (let k = 0; k < 90; k++) { const x = (k * 97 + now * 260) % (W + 60) - 30, y = (k * 53 + now * 900) % (H + 40) - 20; g.moveTo(x, y); g.lineTo(x - 5, y + 16); } g.stroke();
       g.fillStyle = 'rgba(30,45,70,.18)'; g.fillRect(0, 0, W, H);
     }
+    if (party > 0) {
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); party -= speed ? dt : 0; g.globalAlpha = Math.min(1, party);
+      if (!calm.matches) for (let k = 0; k < 70; k++) { const x = (k * 83 + Math.sin(now * 2 + k) * 18) % W, y = (k * 61 + now * (90 + (k % 5) * 22)) % (H + 20) - 10; g.fillStyle = CONFETTI[k % 5]; g.fillRect(x, y, 5 + (k % 3), 3 + Math.abs(Math.sin(now * 5 + k)) * 6); }
+      g.globalAlpha = 1;
+    }
     const cf = currentFloor(); if (cf !== shown) { shown = cf; onFloor(cf); }
   }
 
@@ -734,6 +744,8 @@ const View = (() => {
   return {
     start() { resize(); actors.clear(); seatMemo.clear(); clock = Sim.S.hour; cam.z = fitZ(); focus(Math.min(1, Sim.S.floors.length - 1)); cam.y = centerY(1); sync(true); if (!View.running) { View.running = true; requestAnimationFrame(frame); } document.fonts?.ready.then(() => { fontsReady = 1; }); },
     sync, focus, face, currentFloor, get actors() { return actors; }, cam, bubble: (id, k) => { const a = actors.get(id); if (a) bubble(a, k, 3); },
-    storm(t) { rain = t; }, setSpeed(s) { speed = s; }, setSafe(s) { safe = s; }, onPick(f) { onPick = f; }, onFloor(f) { onFloor = f; }, path, isBlocked,
+    storm(t) { rain = t; },
+    /* confetti, and most of the floor smiling (or not) */
+    party(good) { if (good) party = 6; for (const a of actors.values()) if (Math.random() < 0.6 && a.h.kind !== 'visitor') bubble(a, good ? 'joy' : 'mad', 2 + Math.random() * 4); }, setSpeed(s) { speed = s; }, setSafe(s) { safe = s; }, onPick(f) { onPick = f; }, onFloor(f) { onFloor = f; }, path, isBlocked,
   };
 })();

@@ -39,18 +39,18 @@ D.DEPT_CAP = 24;
 
 /* curve: hourly demand shape is folded into 'swing' (how spiky demand is) */
 D.INDUSTRIES = {
-  telco: { name: 'Telecom', rate: 15, aht: 420, hard: 1.0, swing: 0.14, color: '#1d7fb8', work: 'Billing and network support', cert: null },
-  retail: { name: 'E-commerce', rate: 14, aht: 330, hard: 0.95, swing: 0.24, color: '#e07b2c', work: 'Orders, returns and refunds', cert: null },
-  food: { name: 'Food delivery', rate: 13.5, aht: 260, hard: 0.92, swing: 0.28, color: '#d23f57', work: 'Rider and customer chat', cert: null },
-  travel: { name: 'Travel', rate: 16.5, aht: 560, hard: 1.06, swing: 0.26, color: '#2a9d8f', work: 'Bookings and rebooking', cert: null },
-  tech: { name: 'Tech support', rate: 18.5, aht: 720, hard: 1.14, swing: 0.12, color: '#5067c5', work: 'Tier 1 and 2 troubleshooting', cert: null },
-  game: { name: 'Gaming', rate: 15.5, aht: 380, hard: 0.98, swing: 0.3, color: '#8a4fbf', work: 'Player support', cert: null },
-  util: { name: 'Utilities', rate: 15, aht: 400, hard: 1.0, swing: 0.2, color: '#7d8f2f', work: 'Outage and meter calls', cert: null },
-  mod: { name: 'Content moderation', rate: 17.5, aht: 90, hard: 1.08, swing: 0.1, color: '#5c6570', work: 'Trust and safety review', cert: null, stress: 7 },
-  bank: { name: 'Banking', rate: 21, aht: 480, hard: 1.14, swing: 0.12, color: '#1c6e4a', work: 'Cards, fraud and disputes', cert: 'pci' },
-  insure: { name: 'Insurance', rate: 20, aht: 600, hard: 1.12, swing: 0.12, color: '#9a5b2b', work: 'Claims and policy service', cert: 'iso' },
-  health: { name: 'Healthcare', rate: 23, aht: 640, hard: 1.2, swing: 0.1, color: '#c24d8a', work: 'Member and provider lines', cert: 'hipaa' },
-  collect: { name: 'Collections', rate: 19, aht: 300, hard: 1.1, swing: 0.12, color: '#44403c', work: 'Early-stage collections', cert: 'pci', stress: 9 },
+  telco: { name: 'Telecom', rate: 15, aht: 420, hard: 1.0, swing: 0.14, color: '#1d7fb8', work: 'Billing and network support', cert: null, sla: { sl: 80, sec: 20, x: ['aht', 'abn'] } },
+  retail: { name: 'E-commerce', rate: 14, aht: 330, hard: 0.95, swing: 0.24, color: '#e07b2c', work: 'Orders, returns and refunds', cert: null, sla: { sl: 80, sec: 30, x: ['abn', 'fcr'] } },
+  food: { name: 'Food delivery', rate: 13.5, aht: 260, hard: 0.92, swing: 0.28, color: '#d23f57', work: 'Rider and customer chat', cert: null, sla: { sl: 85, sec: 20, csat: -2, x: ['aht'] } },
+  travel: { name: 'Travel', rate: 16.5, aht: 560, hard: 1.06, swing: 0.26, color: '#2a9d8f', work: 'Bookings and rebooking', cert: null, sla: { sl: 75, sec: 30, csat: 2, x: ['fcr'] } },
+  tech: { name: 'Tech support', rate: 18.5, aht: 720, hard: 1.14, swing: 0.12, color: '#5067c5', work: 'Tier 1 and 2 troubleshooting', cert: null, sla: { sl: 75, sec: 60, x: ['fcr', 'aht'] } },
+  game: { name: 'Gaming', rate: 15.5, aht: 380, hard: 0.98, swing: 0.3, color: '#8a4fbf', work: 'Player support', cert: null, sla: { sl: 70, sec: 60, csat: 2, x: ['fcr'] } },
+  util: { name: 'Utilities', rate: 15, aht: 400, hard: 1.0, swing: 0.2, color: '#7d8f2f', work: 'Outage and meter calls', cert: null, sla: { sl: 80, sec: 30, x: ['abn'] } },
+  mod: { name: 'Content moderation', rate: 17.5, aht: 90, hard: 1.08, swing: 0.1, color: '#5c6570', work: 'Trust and safety review', cert: null, stress: 7, sla: { sl: 85, sec: 60, csat: -4, qa: 5, x: ['attr'] } },
+  bank: { name: 'Banking', rate: 21, aht: 480, hard: 1.14, swing: 0.12, color: '#1c6e4a', work: 'Cards, fraud and disputes', cert: 'pci', sla: { sl: 85, sec: 20, qa: 4, x: ['abn', 'attr'] } },
+  insure: { name: 'Insurance', rate: 20, aht: 600, hard: 1.12, swing: 0.12, color: '#9a5b2b', work: 'Claims and policy service', cert: 'iso', sla: { sl: 80, sec: 30, qa: 3, x: ['fcr', 'fill'] } },
+  health: { name: 'Healthcare', rate: 23, aht: 640, hard: 1.2, swing: 0.1, color: '#c24d8a', work: 'Member and provider lines', cert: 'hipaa', sla: { sl: 85, sec: 30, qa: 4, x: ['abn', 'attr'] } },
+  collect: { name: 'Collections', rate: 19, aht: 300, hard: 1.1, swing: 0.12, color: '#44403c', work: 'Early-stage collections', cert: 'pci', stress: 9, sla: { sl: 75, sec: 30, csat: -5, qa: 2, x: ['aht', 'fill'] } },
 };
 D.CLIENTS = {
   telco: ['Lumenwave', 'Kalayo Mobile', 'Northbell', 'Fibrio'],
@@ -87,10 +87,6 @@ D.UPGRADES = {
 };
 
 D.POLICIES = {
-  pay: { name: 'Pay scale', opts: [
-    { name: 'Below market', mult: 0.88, morale: -12, does: 'Pay 12% less. Morale and applicants suffer.' },
-    { name: 'Market rate', mult: 1, morale: 0, does: 'The local going rate.' },
-    { name: 'Premium', mult: 1.15, morale: 10, does: 'Pay 15% more. Happier staff, more applicants.' }] },
   nd: { name: 'Night differential', opts: [
     { name: '10%', mult: 0.1, morale: -5, does: 'Legal minimum. Night crews grumble.' },
     { name: '20%', mult: 0.2, morale: 0, does: 'Industry standard.' },
@@ -112,6 +108,46 @@ D.POLICIES = {
     { name: 'Off', does: 'Each bay hosts one team. Cleaner, costs more space.' },
     { name: 'On', does: 'Day and night teams share a bay. Double use, more wear.' }] },
 };
+
+/* contract clauses. low = smaller is better, w = weight on the relationship, pen = share of the weekly bill lost on a miss */
+D.METRICS = {
+  sl: { name: 'Service level', w: 1, pen: 0.05 },
+  csat: { name: 'CSAT', w: 1, pen: 0.05 },
+  qa: { name: 'QA score', w: 1, pen: 0.05 },
+  aht: { name: 'Handle time', w: 0.6, pen: 0.03, low: true, time: true },
+  abn: { name: 'Abandoned', w: 0.6, pen: 0.03, low: true },
+  fcr: { name: 'First-call fix', w: 0.6, pen: 0.03 },
+  attr: { name: 'Attrition', w: 0.6, pen: 0.03, low: true },
+  fill: { name: 'Seats filled', w: 0.6, pen: 0.03 },
+};
+
+/* labour market: dollars a day at the start of the game; both indexes then drift upward */
+D.MARKET = { living: 24, minWage: 27, step: 0.03, max: 1.6 };
+D.PAY_GROUPS = {
+  agent: { name: 'Agents', roles: ['agent'], show: 'agent' },
+  lead: { name: 'Team leaders and managers', roles: ['sme', 'sup', 'am', 'mgr', 'som'], show: 'sup' },
+  dept: { name: 'Support staff', roles: ['staff', 'head'], show: 'staff' },
+};
+/* per = dollars a day for each person covered */
+D.BENEFITS = {
+  allow: { name: 'Rice and transport allowance', per: 1.5, who: 'agent', does: 'Covers $3 of daily living costs.' },
+  hmo: { name: 'Health insurance (HMO)', per: 2, who: 'all', does: 'More people accept offers. Engagement +5, fewer resignations.' },
+  attend: { name: 'Perfect attendance bonus', per: 1.2, who: 'agent', does: 'Absences down by 30%.' },
+  loyal: { name: 'Loyalty bonus', per: 1.6, who: 'agent', does: 'Paid each quarter to those who stay. Resignations down by 20%.' },
+  career: { name: 'Career path programme', per: 0.9, who: 'all', does: 'Engagement +8. Agents learn faster.' },
+  sign: { name: 'Signing bonus', hire: 120, does: '$120 for each new agent. Offer acceptance +12 points.' },
+};
+/* gain = engagement points, cd = days before it feels fresh again */
+D.ACTIVITIES = {
+  hall: { name: 'Town hall', per: 0, gain: 3, cd: 14, does: 'Free. Backfires if you pay below market.' },
+  pizza: { name: 'Pizza on the floor', per: 5, gain: 4, cd: 6, does: 'Quick lift for both shifts.' },
+  deco: { name: 'Bay decorating contest', per: 7, gain: 6, cd: 21, does: 'Bays compete. Tape everywhere.' },
+  outreach: { name: 'Community outreach', per: 9, gain: 6, cd: 21, rep: 1, does: 'Volunteering day. Reputation +1.' },
+  awards: { name: 'Recognition night', per: 13, gain: 9, cd: 21, does: 'Top agents and team leaders on stage.' },
+  sport: { name: 'Sports fest', per: 16, gain: 11, cd: 28, does: 'Accounts against each other. Finance always wins.' },
+  outing: { name: 'Team building at the beach', per: 28, gain: 16, cd: 35, absent: 0.05, does: 'Biggest lift. A few people miss the next shift.' },
+};
+D.EXITS = { pay: 'Better pay elsewhere', living: 'Cost of living', burn: 'Burnout', boss: 'Leadership', engage: 'Not engaged', night: 'Night shift', life: 'Personal reasons' };
 
 D.TRAITS = {
   people: { name: 'People person', does: 'Team morale +6', morale: 6 },
@@ -196,6 +232,17 @@ D.EVENTS = [
   { id: 'inspect', title: 'Labour inspection', text: 'Two inspectors are at the lobby with clipboards, asking about rest days.', min: 16, w: 0.8, rareDept: 'hr', opts: [
     { t: 'Open the books and fix the gaps', fx: { cash: -2200, morale: 3, rep: 1 } },
     { t: 'Delay them with coffee', fx: { rep: -4, cash: -500 } }] },
+  { id: 'rival', title: 'Rival site raises its pay', text: 'A new center across the avenue has posted its salary offer on a billboard. It faces our smoking area.', min: 15, w: 0.9, opts: [
+    { t: 'Talk to every team lead today', fx: { mkt: 0.04, eng: 3, cash: -600 } },
+    { t: 'Say nothing', fx: { mkt: 0.04, eng: -4 } }] },
+  { id: 'prices', title: 'Rice and fuel prices jump', text: 'Fares went up on Monday and lunch went up on Tuesday. Agents are doing the maths on their break.', min: 12, w: 0.9, opts: [
+    { t: 'Give a one-time cost-of-living grant', fx: { col: 0.05, cash: -30, per: 'head', eng: 5, morale: 4 } },
+    { t: 'Open a subsidised canteen for a month', fx: { col: 0.05, cash: -12, per: 'head', eng: 2 } },
+    { t: 'Send a memo on budgeting', fx: { col: 0.05, eng: -5, morale: -4 } }] },
+  { id: 'survey', title: 'Engagement survey is in', text: 'Three hundred comments. Most are about the lockers, the coffee and whether anyone reads these.', min: 18, w: 0.9, rareDept: 'hr', opts: [
+    { t: 'Fix the top three complaints', fx: { cash: -2500, eng: 7 } },
+    { t: 'Publish the results and a plan', fx: { cash: -300, eng: 3 } },
+    { t: 'File it', fx: { eng: -6 } }] },
 ];
 
 D.GOALS = [
@@ -208,8 +255,10 @@ D.GOALS = [
   { id: 'night', t: 'Run a night shift', how: 'Win a client that needs a night team.', r: 6000 },
   { id: 'floor2', t: 'Open a second operations floor', how: 'Use the elevator panel and choose Build.', r: 8000 },
   { id: 'hc100', t: 'Employ 100 people', how: 'More teams, more support staff.', r: 10000 },
+  { id: 'eng65', t: 'Reach engagement 65 with 50 staff', how: 'Open People, then Culture. Activities, career paths and good leaders help.', r: 8000 },
   { id: 'cert', t: 'Earn a certification', how: 'Open Site, then Upgrades.', r: 8000 },
   { id: 'rep50', t: 'Reach reputation 50', how: 'Pass reviews and handle incidents well.', r: 12000 },
+  { id: 'keep', t: 'Hold 90-day retention at 80% with 100 staff', how: 'Open People, then Pay. Stay close to market pay.', r: 15000 },
   { id: 'acc5', t: 'Run 5 accounts', how: 'Banking, insurance and healthcare pay best.', r: 20000 },
   { id: 'floor5', t: 'Operate 5 operations floors', how: 'Keep building.', r: 30000 },
   { id: 'hc300', t: 'Employ 300 people', how: 'You are now a mega-site.', r: 50000 },
