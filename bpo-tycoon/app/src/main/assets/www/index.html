@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Site Director</title>
+<meta name="claude:search" content="Site Director is a call center (BPO) management game. The player runs a site: wins client accounts, hires supervisors, managers and agents, staffs support departments and builds new office floors. An animated isometric office tower shows agents taking calls, day and night. A tycoon or business simulation game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#063b45">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage" role="img" aria-label="Animated view of your office building. Drag to move, pinch to zoom, tap people or bays for details."></canvas>
+
+<header id="hud" hidden>
+  <div class="row">
+    <div class="cash"><strong id="h-cash"></strong><span id="h-net"></span></div>
+    <button class="stat" data-act="open" data-a="people"><b id="h-hc"></b><span>Staff</span></button>
+    <button class="stat" data-act="open" data-a="clients"><b id="h-rep"></b><span>Reputation</span></button>
+    <button class="icon" data-act="open" data-a="help" aria-label="Help and settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
+  </div>
+  <div class="row">
+    <div class="clock"><b id="h-time"></b><span id="h-day"></span></div>
+    <div class="speed" role="group" aria-label="Game speed" id="speed"></div>
+  </div>
+</header>
+
+<div id="toasts" aria-live="polite"></div>
+<nav id="lift" aria-label="Floors" hidden></nav>
+<button id="goal" data-act="open" data-a="goals" hidden></button>
+
+<section id="sheet" role="dialog" aria-labelledby="sheet-t" hidden>
+  <div class="head"><button class="icon back" data-act="back" aria-label="Back" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="sheet-t" tabindex="-1"></h2><button class="icon" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="body"></div>
+</section>
+
+<nav id="tabs" aria-label="Management" hidden></nav>
+<div id="modal" hidden></div>
+
+<script src="data.js"></script>
+<script src="sim.js"></script>
+<script src="view.js"></script>
+<script src="ui.js"></script>
+<script src="main.js"></script>
+<script>
+/* old browsers and WebViews cannot parse the game; say so instead of showing a blank screen */
+(function () { var ok = false; try { ok = !!Main; } catch (e) { ok = false; }
+  if (!ok) document.body.innerHTML = '<p style="padding:32px 20px;margin:0">Site Director needs a newer browser engine. On Android, update "Android System WebView" and Chrome in the Play Store, then open the game again.</p>'; })();
+</script>
+</body>
+</html>

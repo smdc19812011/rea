@@ -1,0 +1,711 @@
+/* Game engine: pure state and rules, no DOM. One tick = one hour. */
+const Sim = (() => {
+  let S = null;
+  const listeners = [];
+  const emit = (type, data) => listeners.forEach((f) => f(type, data));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  /* seeded RNG kept in state so saves are reproducible */
+  function rnd() {
+    S.rng = (S.rng + 0x6d2b79f5) | 0;
+    let t = Math.imul(S.rng ^ (S.rng >>> 15), 1 | S.rng);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const rr = (a, b) => a + rnd() * (b - a);
+  const ri = (a, b) => Math.floor(rr(a, b + 1));
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+
+  const staff = () => Object.values(S.staff);
+  const byRole = (r) => staff().filter((p) => p.role === r);
+  const headcount = () => Object.keys(S.staff).length;
+  const deptStaff = (d) => staff().filter((p) => p.dept === d);
+  const contract = (id) => S.contracts.find((c) => c.id === id);
+  const team = (id) => S.teams.find((t) => t.id === id);
+  const teamsOf = (cid) => S.teams.filter((t) => t.c === cid);
+  const opsFloors = () => S.floors.filter((f) => f.kind === 'ops');
+  const policy = (k) => D.POLICIES[k].opts[S.policy[k]];
+  const has = (u) => !!S.upgrades[u];
+
+  function log(text, tone = '', go = null) {
+    S.log.unshift({ d: S.day, h: S.hour, text, tone, go });
+    S.log.length = Math.min(S.log.length, 60);
+    emit('log', S.log[0]);
+  }
+  function money(cat, amt) {
+    S.cash += amt;
+    S.books[cat] = (S.books[cat] || 0) + amt;
+  }
+
+  /* ---------- people ---------- */
+  function person(role, o = {}) {
+    const p = {
+      id: S.nextId++, name: pick(D.NAMES.first) + ' ' + pick(D.NAMES.last), role,
+      skill: Math.round(rr(38, 60)), morale: Math.round(rr(60, 75)), look: ri(0, 23),
+      since: S.day, trait: null, ask: 1, dept: null, team: null, c: null, st: 'active', out: 0, ...o,
+    };
+    return p;
+  }
+  function add(p) { S.staff[p.id] = p; return p; }
+  function unassign(p) {
+    for (const t of S.teams) {
+      if (t.sup === p.id) t.sup = null;
+      if (t.sme === p.id) t.sme = null;
+    }
+    for (const c of S.contracts) {
+      if (c.mgr === p.id) c.mgr = null;
+      c.ams = c.ams.filter((i) => i !== p.id);
+    }
+    S.soms = S.soms.filter((i) => i !== p.id);
+    p.team = null; p.c = null;
+  }
+  function remove(p) { unassign(p); delete S.staff[p.id]; emit('left', p.id); }
+  function payOf(p) {
+    let v = D.ROLES[p.role].pay * p.ask * policy('pay').mult;
+    if (shiftOf(p) === 'night') v *= 1 + policy('nd').mult;
+    if (p.role === 'agent') v += policy('bonus').per;
+    return v;
+  }
+  function shiftOf(p) {
+    if (p.team) return team(p.team)?.shift || 'day';
+    if (p.c && (p.role === 'am' || p.role === 'mgr')) {
+      const c = contract(p.c);
+      if (c && !c.need.day) return 'night';
+    }
+    return p.dept && p.id % 4 === 0 ? 'night' : 'day';
+  }
+  function inShift(shift, h) {
+    return shift === 'day' ? h >= 8 && h < 17 : h >= 20 || h < 5;
+  }
+  function onSite(p, h = S.hour) { return !p.out && inShift(p.st === 'training' ? 'day' : shiftOf(p), h); }
+
+  /* leadership chairs that should exist right now */
+  function slots() {
+    const out = [];
+    for (const t of S.teams) {
+      out.push({ key: 'sup:' + t.id, role: 'sup', t: t.id, c: t.c, who: t.sup });
+      out.push({ key: 'sme:' + t.id, role: 'sme', t: t.id, c: t.c, who: t.sme });
+    }
+    for (const c of S.contracts) {
+      out.push({ key: 'mgr:' + c.id, role: 'mgr', c: c.id, who: c.mgr });
+      const n = teamsOf(c.id).length;
+      const need = n >= 2 ? Math.ceil(n / 3) : 0;
+      for (let i = 0; i < need; i++) out.push({ key: 'am:' + c.id + ':' + i, role: 'am', c: c.id, who: c.ams[i] || null });
+    }
+    const soms = Math.floor(S.contracts.length / 3);
+    for (let i = 0; i < soms; i++) out.push({ key: 'som:' + i, role: 'som', who: S.soms[i] || null });
+    return out;
+  }
+  const vacantLeads = () => slots().filter((s) => !s.who);
+  function seat(slot, p) {
+    unassign(p);
+    p.role = slot.role; p.dept = null; p.st = 'active';
+    if (slot.role === 'sup' || slot.role === 'sme') { team(slot.t)[slot.role] = p.id; p.team = slot.t; p.c = slot.c; }
+    if (slot.role === 'mgr') { contract(slot.c).mgr = p.id; p.c = slot.c; }
+    if (slot.role === 'am') { contract(slot.c).ams.push(p.id); p.c = slot.c; }
+    if (slot.role === 'som') S.soms.push(p.id);
+    if (!p.trait) p.trait = pick(Object.keys(D.TRAITS));
+    emit('moved', p.id);
+  }
+  function candidates(role, dept = null) {
+    const key = dept ? role + dept : role;
+    const c = S.cands[key];
+    if (c && c.day === S.day && c.list.length) return c.list;
+    const list = [0, 1, 2].map(() => {
+      const skill = ri(45, 82) + (policy('pay').morale > 0 ? 4 : 0);
+      return person(role, { dept, skill, trait: pick(Object.keys(D.TRAITS)), ask: +(0.82 + skill / 260 + rr(-0.05, 0.08)).toFixed(2) });
+    });
+    S.cands[key] = { day: S.day, list };
+    return list;
+  }
+  /* people one rung below who could step up */
+  function promotable(role) {
+    const below = D.LADDER[D.LADDER.indexOf(role) - 1];
+    return byRole(below).filter((p) => p.st === 'active' && p.skill >= 55).sort((a, b) => b.skill - a.skill).slice(0, 3);
+  }
+  function hireLead(slotKey, cand) {
+    const slot = slots().find((s) => s.key === slotKey && !s.who);
+    const cost = D.ROLES[cand.role].hire;
+    if (!slot || S.cash < cost) return false;
+    money('hiring', -cost);
+    dropCand(cand);
+    add(cand); cand.since = S.day; seat(slot, cand);
+    log(`${cand.name} joins as ${D.ROLES[slot.role].short}.`, 'good');
+    checkGoals();
+    return true;
+  }
+  function dropCand(cand) {
+    for (const c of Object.values(S.cands)) c.list = c.list.filter((x) => x !== cand);
+  }
+  function promote(slotKey, id) {
+    const slot = slots().find((s) => s.key === slotKey && !s.who);
+    const p = S.staff[id];
+    if (!slot || !p) return false;
+    p.skill = Math.max(40, p.skill - 6); p.morale = clamp(p.morale + 18, 0, 100);
+    seat(slot, p);
+    staff().forEach((x) => { if (x.c === p.c) x.morale = clamp(x.morale + 1, 0, 100); });
+    log(`${p.name} is promoted to ${D.ROLES[slot.role].short}.`, 'good');
+    checkGoals();
+    return true;
+  }
+  /* bench first, then a ready internal person, then the best outside candidate */
+  function fillAllLeads() {
+    let n = 0;
+    const order = ['mgr', 'sup', 'am', 'sme', 'som'];
+    for (const s of vacantLeads().sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role))) {
+      const idle = byRole(s.role).find((p) => !p.team && !p.c && !S.soms.includes(p.id));
+      if (idle) { seat(s, idle); n++; continue; }
+      const up = promotable(s.role).find((p) => p.skill >= 68);
+      if (up) { promote(s.key, up.id); n++; continue; }
+      const best = [...candidates(s.role)].sort((a, b) => b.skill - a.skill)[0];
+      if (hireLead(s.key, best)) n++;
+    }
+    checkGoals();
+    return n;
+  }
+  function hireDept(d, cand) {
+    const cost = D.ROLES[cand.role].hire;
+    if (S.cash < cost || deptStaff(d).length >= D.DEPT_CAP) return false;
+    if (cand.role === 'head' && deptStaff(d).some((p) => p.role === 'head')) return false;
+    money('hiring', -cost);
+    dropCand(cand);
+    cand.since = S.day; cand.dept = d; add(cand);
+    log(`${cand.name} joins ${D.DEPTS[d].name}.`, 'good');
+    checkGoals();
+    return true;
+  }
+  function dismiss(id) {
+    const p = S.staff[id];
+    if (!p) return;
+    money('hiring', -Math.round(payOf(p) * 5));
+    staff().forEach((x) => { x.morale = clamp(x.morale - (x.c && x.c === p.c ? 1.5 : 0.2), 0, 100); });
+    remove(p);
+    log(`${p.name} has left the company.`);
+  }
+
+  /* ---------- departments ---------- */
+  function deptEff(d) {
+    const ps = deptStaff(d).filter((p) => !p.out);
+    if (!ps.length) return 0;
+    const head = ps.some((p) => p.role === 'head') ? 1.25 : 1;
+    const cap = ps.reduce((a, p) => a + 0.6 + p.skill / 150, 0) * head;
+    return clamp(cap / Math.max(1, headcount() / D.DEPTS[d].span), 0, 1);
+  }
+  const deptNeed = (d) => Math.max(1, Math.ceil(headcount() / D.DEPTS[d].span));
+
+  /* ---------- space ---------- */
+  function buildFloor() {
+    const n = opsFloors().length;
+    const cost = floorCost();
+    if (n >= D.MAX_OPS_FLOORS || S.cash < cost || S.floors.some((f) => f.build > 0)) return false;
+    money('capex', -cost);
+    S.floors.push({ n: S.floors.length + 1, kind: 'ops', wear: 0, build: 6, pods: [0, 1, 2].map(() => ({ fit: false, day: null, night: null })) });
+    log(`Construction starts on floor ${S.floors.length}.`, '', 'site');
+    emit('floors');
+    return true;
+  }
+  const floorCost = () => 22000 + opsFloors().length * 6000;
+  const podCost = () => 5500;
+  function fitPod(fi, pi) {
+    const f = S.floors[fi], pod = f?.pods?.[pi];
+    if (!pod || pod.fit || f.build > 0 || S.cash < podCost()) return false;
+    money('capex', -podCost());
+    pod.fit = true;
+    placeTeams(); emit('floors');
+    return true;
+  }
+  function freeSlots(shift) {
+    const out = [], share = S.policy.share === 1;
+    S.floors.forEach((f, fi) => {
+      if (f.kind !== 'ops' || f.build > 0) return;
+      f.pods.forEach((p, pi) => {
+        if (!p.fit || p[shift]) return;
+        if (!share && (p.day || p.night)) return;
+        out.push({ fi, pi, shared: !!(p.day || p.night) });
+      });
+    });
+    return out;
+  }
+  /* seat every team that has been sold but has no bay yet */
+  function placeTeams() {
+    let placed = 0;
+    for (const t of S.teams) {
+      if (t.fi != null) continue;
+      const free = freeSlots(t.shift).sort((a, b) => score(b, t) - score(a, t));
+      if (!free.length) continue;
+      t.fi = free[0].fi; t.pi = free[0].pi;
+      S.floors[t.fi].pods[t.pi][t.shift] = t.id;
+      t.from = Math.max(t.from, S.day + 7);
+      placed++;
+    }
+    if (placed) emit('floors');
+    return placed;
+  }
+  function score(s, t) {
+    const f = S.floors[s.fi];
+    const same = f.pods.some((p) => [p.day, p.night].some((id) => id && team(id)?.c === t.c));
+    return (same ? 4 : 0) + (s.shared ? 1 : 0) - s.fi * 0.1;
+  }
+
+  /* ---------- sales ---------- */
+  function makeLead(first) {
+    const pool = Object.keys(D.INDUSTRIES).filter((k) => {
+      const c = D.INDUSTRIES[k].cert;
+      return !c || has(c) || (S.rep > 28 && rnd() < 0.4);
+    });
+    const ind = first ? 'telco' : pick(pool);
+    const I = D.INDUSTRIES[ind];
+    const used = new Set([...S.contracts, ...S.leads].map((x) => x.name));
+    const names = D.CLIENTS[ind].filter((n) => !used.has(n));
+    if (!names.length) return null;
+    const size = first ? 1 : clamp(1 + Math.floor(rnd() * (1.3 + S.rep / 17)), 1, 6);
+    let day = 0, night = 0;
+    const mode = first ? 'day' : pick(['day', 'day', 'night', 'night', 'both']);
+    if (mode === 'day') day = size;
+    else if (mode === 'night') night = size;
+    else { day = Math.ceil(size / 2); night = Math.max(1, Math.floor(size / 2)); }
+    const hard = I.hard * rr(0.96, 1.05);
+    return {
+      id: S.nextId++, name: pick(names), ind, need: { day, night },
+      rate: +(I.rate * rr(0.94, 1.1) * (night && !day ? 1.06 : 1)).toFixed(2),
+      weeks: first ? 8 : ri(6, 14), ramp: first ? 9 : ri(8, 13), hard,
+      tgt: { sl: 80, csat: Math.round(clamp(70 + S.rep / 9 + rr(-3, 4), 68, 84)), qa: Math.round(clamp(72 + S.rep / 9 + rr(-3, 4), 70, 87)) },
+      exp: S.day + (first ? 60 : ri(7, 12)), bid: null, sure: !!first,
+    };
+  }
+  const LAUNCH_FEE = 4000; /* per fully staffed team at go-live */
+  const BIDS = [{ name: 'Undercut', mult: 0.9, win: 0.2 }, { name: 'Fair price', mult: 1, win: 0 }, { name: 'Premium', mult: 1.13, win: -0.22 }];
+  function winChance(l, b) {
+    if (l.sure) return b === 2 ? 0.9 : 1;
+    const cert = D.INDUSTRIES[l.ind].cert;
+    if (cert && !has(cert)) return 0;
+    const size = l.need.day + l.need.night;
+    return clamp(0.32 + BIDS[b].win + S.rep / 160 - (S.rep < 8 ? 0.15 : 0) + deptEff('cs') * 0.14 + (has('copc') ? 0.1 : 0) - size * 0.035, 0.05, 0.95);
+  }
+  function bid(id, b) {
+    const l = S.leads.find((x) => x.id === id);
+    if (!l || l.bid || winChance(l, b) === 0) return false;
+    l.bid = { b, due: S.day + (l.sure ? 1 : 2), p: winChance(l, b) };
+    log(`Proposal sent to ${l.name}.`, '', 'clients');
+    return true;
+  }
+  function sign(l) {
+    const c = {
+      id: l.id, name: l.name, ind: l.ind, need: l.need, rate: +(l.rate * BIDS[l.bid.b].mult).toFixed(2), hard: l.hard, tgt: l.tgt,
+      weeks: l.weeks, start: S.day, live: S.day + l.ramp, end: S.day + l.ramp + l.weeks * 7, isLive: false,
+      sl: 80, csat: 74, qa: 74, aht: D.INDUSTRIES[l.ind].aht, occ: 0.8, rel: 62, wk: 0, mgr: null, ams: [], hist: [], vol: 1, offer: null,
+    };
+    S.contracts.push(c);
+    for (const s of ['day', 'night']) for (let i = 0; i < l.need[s]; i++) addTeam(c, s);
+    const placed = placeTeams();
+    log(`${l.name} signed. Go-live is in ${l.ramp} days.`, 'good', 'clients');
+    const homeless = S.teams.filter((t) => t.c === c.id && t.fi == null).length;
+    if (homeless) log(`${homeless} ${l.name} team${homeless > 1 ? 's have' : ' has'} no bay yet. Fit out more seats.`, 'warn', 'site');
+    S.rep = clamp(S.rep + 1, 0, 100);
+    emit('signed', { c, placed });
+    checkGoals();
+  }
+  /* from = first day this team is expected to take calls */
+  function addTeam(c, shift, from = c.live) {
+    S.teams.push({ id: S.nextId++, c: c.id, shift, from, sup: null, sme: null, fi: null, pi: null });
+  }
+  function endContract(c, why) {
+    for (const t of teamsOf(c.id)) {
+      if (t.fi != null) S.floors[t.fi].pods[t.pi][t.shift] = null;
+    }
+    S.teams = S.teams.filter((t) => t.c !== c.id);
+    staff().forEach((p) => { if (p.c === c.id) { p.team = null; p.c = null; } });
+    S.contracts = S.contracts.filter((x) => x !== c);
+    S.soms = S.soms.slice(0, Math.floor(S.contracts.length / 3));
+    log(why, 'bad', 'clients');
+    S.rep = clamp(S.rep - 4, 0, 100);
+    emit('floors');
+  }
+  function answerOffer(cid, yes) {
+    const c = contract(cid);
+    if (!c?.offer) return;
+    const o = c.offer; c.offer = null;
+    if (o.type === 'expand' && yes) {
+      c.need[o.shift]++; addTeam(c, o.shift, S.day + 9); placeTeams();
+      log(`${c.name} adds a ${o.shift} team.`, 'good', 'clients');
+    }
+    if (o.type === 'renew') {
+      if (yes) { c.end = S.day + o.weeks * 7; c.rate = o.rate; log(`${c.name} renews for ${o.weeks} weeks.`, 'good', 'clients'); S.rep = clamp(S.rep + 2, 0, 100); }
+      else c.noRenew = true;
+    }
+  }
+  function release(cid) { const c = contract(cid); if (c) endContract(c, `You ended the ${c.name} contract.`); }
+
+  /* ---------- hourly operations ---------- */
+  function leaderMods(t, c) {
+    const m = { prod: 0, qual: 0, morale: 0, grow: 0 };
+    const eff = (id, w) => {
+      const p = S.staff[id];
+      if (!p) return false;
+      const tr = D.TRAITS[p.trait] || {};
+      for (const k in m) m[k] += (tr[k] || 0) * w;
+      return p;
+    };
+    const sup = eff(t.sup, 1), mgr = eff(c.mgr, 0.6);
+    if (sup) { m.prod += (sup.skill - 50) / 700; m.qual += (sup.skill - 50) / 9; m.morale += (sup.skill - 50) / 9; }
+    else { m.prod -= 0.12; m.qual -= 7; m.morale -= 9; }
+    if (mgr) { m.prod += 0.02; m.qual += 2; } else { m.prod -= 0.05; m.qual -= 3; m.morale -= 2; }
+    if (S.staff[t.sme]) m.qual += 5;
+    const n = teamsOf(c.id).length;
+    if (n >= 2) { const f = c.ams.length / Math.ceil(n / 3); m.prod += f >= 1 ? 0.02 : -0.04; }
+    return m;
+  }
+  const agentsOf = (tid) => staff().filter((p) => p.team === tid && p.role === 'agent');
+
+  function runContracts() {
+    const eff = S.eff;
+    const base = (0.9 + 0.13 * eff.wfm) * (0.93 + 0.08 * eff.it) * (1 + (has('crm') ? 0.05 : 0) + (has('ai') ? 0.09 : 0) + policy('bonus').prod);
+    const qbase = 8 * eff.qa + (has('speech') ? 6 : 0) + (has('ai') ? 4 : 0);
+    const rosters = {};
+    for (const p of staff()) if (p.role === 'agent' && p.team && p.st === 'active' && !p.out) (rosters[p.team] ||= []).push(p);
+    for (const c of S.contracts) {
+      if (!c.isLive) continue;
+      let cap = 0, need = 0, bill = 0, q = 0, n = 0;
+      for (const t of teamsOf(c.id)) {
+        if (!inShift(t.shift, S.hour)) continue;
+        /* clients tolerate an unseated team for ten days */
+        if (S.day >= t.from + (t.fi == null ? 10 : 0)) need += D.TEAM_SIZE * 0.79 * c.hard * c.vol * (0.94 + rnd() * 0.12);
+        if (t.fi == null) continue;
+        const ps = rosters[t.id] || [];
+        const m = leaderMods(t, c);
+        const wear = S.floors[t.fi].wear;
+        const f = S.outage > 0 ? (has('wfh') ? 0.35 : 0.08) : 1;
+        for (const p of ps) {
+          cap += (0.56 + 0.62 * p.skill / 100) * (0.84 + 0.18 * p.morale / 100) * base * (1 + m.prod) * (1 - wear / 700) * f;
+          q += 46 + p.skill * 0.42 + m.qual + qbase + (p.morale - 60) * 0.08;
+          n++; bill += f;
+        }
+      }
+      if (!need) continue;
+      const r = cap / need;
+      const sl = clamp(r >= 1 ? 82 + (r - 1) * 90 : 82 - (1 - r) * 170, 4, 99);
+      const qa = n ? clamp(q / n - (c.hard - 1) * 14, 20, 99) : 25;
+      const csat = clamp(qa * 0.72 + sl * 0.26 + 1.5, 8, 98);
+      const k = 0.07;
+      c.sl += (sl - c.sl) * k; c.qa += (qa - c.qa) * k; c.csat += (csat - c.csat) * k;
+      c.occ += (clamp(1 / Math.max(r, 0.01), 0.4, 1.3) - c.occ) * k;
+      c.aht = Math.round(D.INDUSTRIES[c.ind].aht * (1.42 - 0.6 * (n ? qa / 100 : 0)));
+      const rev = bill * c.rate * (8 / 9) * (0.93 + 0.07 * eff.fin);
+      money('revenue', rev); c.wk += rev; c.today = (c.today || 0) + rev;
+    }
+    if (S.outage > 0) { S.outage--; if (!S.outage) log('Systems are back up.', 'good'); }
+  }
+
+  function payCosts() {
+    let wages = 0;
+    for (const p of staff()) wages += payOf(p) * (p.st === 'training' ? 0.75 : 1);
+    money('wages', -wages / 24);
+    let rent = 0;
+    for (const f of S.floors) rent += f.build > 0 ? 80 : f.kind === 'support' ? 160 : 150 + f.pods.filter((p) => p.fit).length * 45;
+    money('rent', -rent / 24);
+    let up = 0;
+    for (const u in S.upgrades) up += D.UPGRADES[u].up;
+    if (up) money('upkeep', -up / 24);
+    if (S.loan) money('interest', -S.loan * 0.0016 / 24);
+  }
+
+  /* ---------- hiring pipeline ---------- */
+  function openReqs() {
+    const cnt = {};
+    for (const p of staff()) if (p.role === 'agent' && p.team) cnt[p.team] = (cnt[p.team] || 0) + 1;
+    const reqs = [];
+    for (const t of S.teams) if (t.fi != null) for (let i = cnt[t.id] || 0; i < D.TEAM_SIZE; i++) reqs.push(t);
+    return reqs;
+  }
+  function recruitHour() {
+    if (S.hour < 9 || S.hour > 16) return;
+    let reqs = openReqs();
+    /* bench agents are redeployed before anyone new is hired */
+    for (const p of byRole('agent')) {
+      if (p.team || !reqs.length) continue;
+      const t = reqs.shift(); p.team = t.id; p.c = t.c; emit('moved', p.id);
+      p.skill = Math.max(35, p.skill - 5);
+    }
+    if (!reqs.length || !S.policy.auto) return;
+    const n = deptStaff('rec').filter((p) => !p.out).reduce((a, p) => a + (p.role === 'head' ? 1.3 : 1) * (0.7 + p.skill / 170), 0);
+    const src = policy('src');
+    S.pipe += n * 0.24 * src.flow * (0.85 + S.rep / 250) * (1 + policy('pay').morale / 60);
+    while (S.pipe >= 1 && reqs.length && S.cash > 500) {
+      S.pipe -= 1;
+      const t = reqs.shift();
+      money('hiring', -src.cost);
+      add(person('agent', { team: t.id, c: t.c, st: 'training', left: policy('trn').days, skill: Math.round(rr(32, 52) + src.skill + S.rep / 12) }));
+      S.hired++;
+    }
+    S.pipe = Math.min(S.pipe, 4);
+  }
+
+  /* ---------- daily and weekly ---------- */
+  function moraleTarget(p) {
+    let v = 58 + policy('pay').morale + S.mood + 6 * S.eff.hr;
+    for (const u in S.upgrades) v += D.UPGRADES[u].morale || 0;
+    if (shiftOf(p) === 'night') v += policy('nd').morale - 3;
+    if (p.role === 'agent') v += policy('bonus').morale;
+    if (p.team) {
+      const t = team(p.team), c = contract(p.c);
+      if (t && c) {
+        if (p.role === 'agent') v += leaderMods(t, c).morale;
+        v -= Math.max(0, c.occ - 0.92) * 45 + (D.INDUSTRIES[c.ind].stress || 0);
+      }
+      if (t && t.fi != null) v -= S.floors[t.fi].wear * 0.14;
+    }
+    return clamp(v, 5, 98);
+  }
+  function newDay() {
+    const eff = S.eff;
+    S.history.push({ d: S.day - 1, cash: Math.round(S.cash), rev: Math.round(S.books.revenue || 0), cost: Math.round(Object.entries(S.books).reduce((a, [k, v]) => (k === 'revenue' || k === 'capex' || k === 'loan' ? a : a - v), 0)), hc: headcount() });
+    if (S.history.length > 90) S.history.shift();
+    S.last = S.books; S.books = {};
+    for (const c of S.contracts) { c.yday = c.today || 0; c.today = 0; }
+
+    const trainees = staff().filter((p) => p.st === 'training');
+    const tcap = deptStaff('trn').reduce((a, p) => a + (p.role === 'head' ? 14 : 10), 0);
+    const pace = trainees.length ? clamp((tcap || 1.5) / trainees.length, 0, 1) : 1;
+    let grads = 0, left = 0, washed = 0;
+    const absentBase = (0.045 * (has('clinic') ? 0.75 : 1) * (has('wfh') ? 0.8 : 1)) * (1.25 - 0.4 * eff.wfm) + S.absent * (has('shuttle') || has('wfh') ? 0.6 : 1);
+    S.absent = 0;
+    S.mood *= 0.86;
+    for (const p of staff()) {
+      if (p.st === 'training') {
+        p.left -= pace;
+        if (p.left <= 0) {
+          if (rnd() < 0.06) { remove(p); washed++; continue; }
+          p.st = 'active'; p.skill = clamp(p.skill + policy('trn').skill * (0.6 + 0.4 * eff.trn), 20, 92); grads++;
+          emit('moved', p.id);
+        }
+        continue;
+      }
+      p.morale = clamp(p.morale + (moraleTarget(p) - p.morale) * 0.16 + rr(-1.5, 1.5), 0, 100);
+      const t = p.team && team(p.team), c = p.c && contract(p.c);
+      const grow = t && c ? leaderMods(t, c).grow : 0;
+      if (p.skill < 94) p.skill += (0.16 + 0.24 * eff.qa + 0.1 * eff.trn) * (1 + grow) * (1 - p.skill / 110);
+      p.out = rnd() < absentBase + Math.max(0, 50 - p.morale) * 0.003 ? 1 : 0;
+      let q = p.role === 'agent' ? 0.0055 : 0.0015;
+      q += Math.max(0, 54 - p.morale) * (p.role === 'agent' ? 0.0008 : 0.0004);
+      if (p.role === 'agent') q *= (1.45 - 0.75 * eff.hr) * (S.day - p.since < 15 ? 1.4 : 1) * (shiftOf(p) === 'night' && !has('quiet') ? 1.25 : 1) * (has('daycare') ? 0.8 : 1);
+      if (rnd() < q) {
+        remove(p); left++;
+        if (p.role !== 'agent') log(`${p.name} (${p.dept ? D.DEPTS[p.dept].name : D.ROLES[p.role].short}) resigned.`, 'warn', p.dept ? 'depts' : 'people');
+      }
+    }
+    if (grads) log(`${grads} trainee${grads > 1 ? 's' : ''} certified and on the floor.`, 'good');
+    if (washed) log(`${washed} trainee${washed > 1 ? 's' : ''} did not pass certification.`);
+    if (left >= 3) log(`${left} people resigned yesterday. Check morale.`, 'warn', 'people');
+    S.leftTotal += left;
+    S.attr = S.attr * 0.93 + 0.07 * (left / Math.max(10, headcount()));
+
+    for (const f of S.floors) {
+      if (f.build > 0) {
+        f.build = Math.max(0, f.build - (0.75 + 0.6 * eff.fac));
+        if (!f.build) { log(`Floor ${f.n} is ready. Fit out its bays.`, 'good', 'site'); emit('floors'); checkGoals(); }
+        continue;
+      }
+      if (f.kind === 'ops') {
+        const use = f.pods.reduce((a, p) => a + (p.day ? 1 : 0) + (p.night ? 1.3 : 0), 0);
+        f.wear = clamp(f.wear + use * 0.7 - eff.fac * 3.6, 0, 100);
+      }
+    }
+
+    for (const c of [...S.contracts]) {
+      c.vol = clamp(1 + (rnd() - 0.5) * 2 * D.INDUSTRIES[c.ind].swing * (1 - 0.35 * eff.wfm), 0.6, 1.5);
+      if (!c.isLive && S.day >= c.live) {
+        c.isLive = true; c.wkStart = S.day;
+        const seats = teamsOf(c.id).length * D.TEAM_SIZE;
+        const n = teamsOf(c.id).reduce((a, t) => a + agentsOf(t.id).filter((p) => p.st === 'active').length, 0);
+        log(`${c.name} is live with ${n} of ${seats} agents.`, n ? 'good' : 'bad', 'clients');
+        const fee = LAUNCH_FEE * n / D.TEAM_SIZE;
+        if (fee) { money('revenue', fee); log(`${c.name} pays a launch fee of ${Math.round(fee).toLocaleString('en-US')} dollars.`, 'good'); }
+      }
+      if (c.isLive && S.day > c.wkStart && (S.day - c.wkStart) % 7 === 0) review(c);
+      if (S.contracts.includes(c)) {
+        if (c.end - S.day === 14 && c.rel >= 52 && !c.offer) {
+          c.offer = { type: 'renew', weeks: ri(8, 14), rate: +(c.rate * (c.rel > 78 ? 1.05 : 1.01)).toFixed(2) };
+          log(`${c.name} offers to renew.`, 'good', 'clients');
+        }
+        if (S.day >= c.end) endContract(c, `The ${c.name} contract has ended.`);
+      }
+    }
+
+    for (const l of [...S.leads]) {
+      if (l.bid && S.day >= l.bid.due) {
+        S.leads = S.leads.filter((x) => x !== l);
+        if (rnd() < l.bid.p) sign(l); else log(`${l.name} chose another vendor.`, 'bad', 'clients');
+      } else if (!l.bid && S.day >= l.exp) S.leads = S.leads.filter((x) => x !== l);
+    }
+    if (S.contracts.length && S.leads.length < 6 && rnd() < 0.2 + 0.34 * eff.cs + S.rep / 320) {
+      const l = makeLead();
+      if (l) { S.leads.push(l); log(`${l.name} is looking for a vendor.`, '', 'clients'); }
+    }
+    if (!S.contracts.length && !S.leads.length) { const l = makeLead(true); if (l) { l.sure = false; S.leads.push(l); } }
+
+    if (S.cash < 0) {
+      S.red++;
+      if (S.red === 3) log('The board is worried. You have been in the red for 3 days.', 'bad', 'site');
+      if (S.red >= 12) { S.over = true; emit('over'); }
+    } else S.red = 0;
+
+    if (!S.over && S.day >= S.nextEvent) rollEvent();
+    checkGoals();
+    emit('day');
+  }
+  function review(c) {
+    const res = { sl: c.sl >= c.tgt.sl - 0.5, csat: c.csat >= c.tgt.csat - 0.5, qa: c.qa >= c.tgt.qa - 0.5 };
+    const miss = Object.values(res).filter((x) => !x).length;
+    let adj = 0;
+    if (miss) adj = -c.wk * 0.05 * miss; else if (c.csat > c.tgt.csat + 4) adj = c.wk * 0.04;
+    if (adj) money(adj < 0 ? 'penalties' : 'revenue', adj);
+    const mgr = S.staff[c.mgr];
+    c.rel = clamp(c.rel + (miss ? -4 * miss - Math.max(0, c.tgt.sl - c.sl) / 6 : 5) + S.eff.cs * 2 + (mgr ? (mgr.skill - 50) / 20 : -4) + (S.soms.length ? 1 : 0), 0, 100);
+    S.rep = clamp(S.rep + (miss === 0 ? 1.5 * (1 - S.rep / 115) : miss === 1 ? -0.4 : -1.6), 0, 100);
+    c.hist.push({ d: S.day, sl: Math.round(c.sl), csat: Math.round(c.csat), qa: Math.round(c.qa), bill: Math.round(c.wk), adj: Math.round(adj), miss });
+    if (c.hist.length > 12) c.hist.shift();
+    c.wk = 0;
+    if (!miss) { S.passed++; log(`${c.name} review passed on all targets.`, 'good', 'clients'); }
+    else log(`${c.name} review: ${miss} target${miss > 1 ? 's' : ''} missed, ${Math.round(-adj).toLocaleString('en-US')} dollars in penalties.`, 'bad', 'clients');
+    if (c.rel < 14) { endContract(c, `${c.name} has pulled the account.`); S.rep = clamp(S.rep - 5, 0, 100); return; }
+    if (c.rel > 80 && !c.offer && teamsOf(c.id).length < 8 && c.end - S.day > 20 && rnd() < 0.5) {
+      c.offer = { type: 'expand', shift: c.need.day && (!c.need.night || rnd() < 0.5) ? 'day' : 'night' };
+      log(`${c.name} wants to add a team.`, 'good', 'clients');
+    }
+  }
+
+  /* ---------- events ---------- */
+  function rollEvent() {
+    S.nextEvent = S.day + ri(4, 8);
+    const pool = D.EVENTS.filter((e) => S.day >= e.min && e.id !== S.lastEvent && (!e.needsClient || S.contracts.some((c) => c.isLive)) && !(e.skipIf && has(e.skipIf)));
+    const w = pool.map((e) => e.w * (e.rareIf && has(e.rareIf) ? 0.2 : 1) * (e.rareDept ? 1.6 - 1.35 * S.eff[e.rareDept] : 1));
+    let r = rnd() * w.reduce((a, b) => a + b, 0);
+    const e = pool.find((_, i) => (r -= w[i]) <= 0);
+    if (!e) return;
+    S.lastEvent = e.id; S.event = e.id;
+    emit('event', e);
+  }
+  function fxCash(fx) {
+    if (!fx.cash) return 0;
+    if (fx.per === 'head') return fx.cash * headcount();
+    if (fx.per === 'agent') return fx.cash * byRole('agent').length;
+    return fx.cash;
+  }
+  function answerEvent(i) {
+    const e = D.EVENTS.find((x) => x.id === S.event);
+    if (!e) return;
+    const { fx, t } = e.opts[i];
+    S.event = null;
+    if (fx.cash) money('events', fxCash(fx));
+    if (fx.morale) { staff().forEach((p) => { p.morale = clamp(p.morale + fx.morale, 0, 100); }); S.mood = clamp(S.mood + fx.morale * 0.5, -15, 15); }
+    if (fx.rep) S.rep = clamp(S.rep + fx.rep, 0, 100);
+    if (fx.rel) for (const c of S.contracts) c.rel = clamp(c.rel + fx.rel, 0, 100);
+    if (fx.absent) S.absent += fx.absent;
+    if (fx.wear) S.floors.forEach((f) => { f.wear = clamp(f.wear + fx.wear, 0, 100); });
+    if (fx.outage) S.outage = fx.outage;
+    if (fx.skill) byRole('agent').forEach((p) => { p.skill = clamp(p.skill + fx.skill, 0, 95); });
+    if (fx.quit) {
+      const a = byRole('agent').sort((x, y) => x.morale - y.morale).slice(0, Math.ceil(byRole('agent').length * fx.quit));
+      a.forEach(remove);
+      if (a.length) log(`${a.length} agent${a.length > 1 ? 's' : ''} left.`, 'warn', 'people');
+    }
+    log(`${e.title}: ${t.charAt(0).toLowerCase() + t.slice(1)}.`);
+  }
+
+  /* ---------- money, upgrades, goals ---------- */
+  const loanCap = () => Math.round((40000 + S.rep * 1500) / 5000) * 5000;
+  function borrow(n) { if (S.loan + n > loanCap()) return false; S.loan += n; money('loan', n); return true; }
+  function repay(n) { n = Math.min(n, S.loan); if (S.cash < n) return false; S.loan -= n; money('loan', -n); return true; }
+  function upgradeBlock(u) {
+    const x = D.UPGRADES[u];
+    const miss = (x.needs || []).filter((d) => !deptStaff(d).length);
+    if (miss.length) return 'Needs staff in ' + miss.map((d) => D.DEPTS[d].name).join(' and ');
+    if (S.cash < x.cost) return 'Not enough cash';
+    return null;
+  }
+  function buyUpgrade(u) {
+    if (has(u) || upgradeBlock(u)) return false;
+    money('capex', -D.UPGRADES[u].cost);
+    S.upgrades[u] = S.day;
+    if (D.UPGRADES[u].rep) S.rep = clamp(S.rep + D.UPGRADES[u].rep, 0, 100);
+    log(`${D.UPGRADES[u].name} is in place.`, 'good');
+    emit('floors'); checkGoals();
+    return true;
+  }
+  const GOAL = {
+    win1: () => S.contracts.length > 0,
+    lead: () => byRole('sup').length > 0,
+    live: () => S.contracts.some((c) => c.isLive) && byRole('agent').filter((p) => p.st === 'active' && p.team).length >= 10,
+    support: () => Object.keys(D.DEPTS).filter((d) => deptStaff(d).length).length >= 6,
+    sla: () => S.passed > 0,
+    acc2: () => S.contracts.length >= 2,
+    night: () => S.contracts.some((c) => c.isLive && c.need.night),
+    floor2: () => opsFloors().filter((f) => !f.build).length >= 2,
+    hc100: () => headcount() >= 100,
+    cert: () => ['iso', 'pci', 'hipaa', 'copc'].some(has),
+    rep50: () => S.rep >= 50,
+    acc5: () => S.contracts.length >= 5,
+    floor5: () => opsFloors().filter((f) => !f.build).length >= 5,
+    hc300: () => headcount() >= 300,
+  };
+  function checkGoals() {
+    for (const g of D.GOALS) {
+      if (S.goals.includes(g.id) || !GOAL[g.id]()) continue;
+      S.goals.push(g.id); money('grants', g.r);
+      log(`Goal met: ${g.t}. Head office grants ${g.r.toLocaleString('en-US')} dollars.`, 'good');
+      emit('goal', g);
+    }
+  }
+  const nextGoal = () => D.GOALS.find((g) => !S.goals.includes(g.id));
+  function title() {
+    const h = headcount();
+    return h >= 300 ? 'Regional vice president' : h >= 180 ? 'Senior site director' : h >= 80 ? 'Site director' : 'New site director';
+  }
+
+  /* ---------- lifecycle ---------- */
+  function refreshEff() { for (const d in D.DEPTS) S.eff[d] = deptEff(d); }
+  function tick() {
+    if (S.over || S.event) return;
+    S.hour++;
+    if (S.hour >= 24) { S.hour = 0; S.day++; refreshEff(); newDay(); }
+    refreshEff();
+    recruitHour(); runContracts(); payCosts();
+    if (S.hour === 9) checkGoals();
+    emit('hour');
+  }
+  function newGame(o = {}) {
+    S = {
+      v: 1, rng: o.seed ?? (Math.random() * 1e9) | 0, nextId: 1, site: o.site || 'Harbor One', director: o.director || 'Director',
+      day: 1, hour: 7, cash: 60000, loan: 0, rep: 18, staff: {}, contracts: [], teams: [], leads: [], upgrades: {}, soms: [],
+      policy: { pay: 1, nd: 1, bonus: 0, src: 0, trn: 1, share: 1, auto: true },
+      floors: [{ n: 1, kind: 'support', wear: 0, build: 0, pods: [] },
+        { n: 2, kind: 'ops', wear: 5, build: 0, pods: [{ fit: true, day: null, night: null }, { fit: false, day: null, night: null }, { fit: false, day: null, night: null }] }],
+      cands: {}, log: [], history: [], books: {}, last: {}, goals: [], eff: {}, pipe: 0, hired: 0, leftTotal: 0, attr: 0.006, passed: 0,
+      mood: 0, absent: 0, outage: 0, event: null, lastEvent: null, nextEvent: 7, red: 0, over: false, muted: false,
+    };
+    add(person('staff', { dept: 'rec', skill: 58, trait: 'people' }));
+    add(person('staff', { dept: 'rec', skill: 52, trait: 'steady' }));
+    add(person('staff', { dept: 'trn', skill: 60, trait: 'coach' }));
+    add(person('staff', { dept: 'hr', skill: 55, trait: 'calm' }));
+    add(person('staff', { dept: 'fac', skill: 55, trait: 'steady' }));
+    S.leads.push(makeLead(true));
+    refreshEff();
+    log('Welcome. Head office has given you two floors and 60,000 dollars.', '', 'clients');
+    return S;
+  }
+  function load(json) {
+    const s = JSON.parse(json);
+    if (!s || s.v !== 1 || !s.staff || !Array.isArray(s.floors)) throw new Error('Unreadable save');
+    S = s; refreshEff();
+    return S;
+  }
+
+  return {
+    get S() { return S; }, on: (f) => listeners.push(f), newGame, load, save: () => JSON.stringify(S), tick,
+    staff, byRole, headcount, deptStaff, contract, team, teamsOf, agentsOf, opsFloors, policy, has, payOf, shiftOf, inShift, onSite,
+    slots, vacantLeads, candidates, promotable, hireLead, promote, fillAllLeads, hireDept, dismiss, deptEff, deptNeed,
+    buildFloor, floorCost, fitPod, podCost, freeSlots, placeTeams, BIDS, winChance, bid, LAUNCH_FEE, answerOffer, release, openReqs,
+    answerEvent, fxCash, loanCap, borrow, repay, upgradeBlock, buyUpgrade, nextGoal, title, moraleTarget, clamp,
+  };
+})();
+if (typeof globalThis !== 'undefined') globalThis.Sim = Sim;
