@@ -38,7 +38,7 @@ function play(seed, bot) {
         if (S.teams.some((t) => t.fi == null) && S.floors.every((f) => f.build <= 0 && f.pods.every((p) => p.fit)) && S.floors.every((f) => !f.build)) { if (S.cash < Sim.floorCost() + 10000) Sim.borrow(20000); if (S.cash > Sim.floorCost() + 10000) Sim.buildFloor(); }
         for (const l of S.leads) if (!l.bid && need === 0 && Sim.openReqs().length < 8 && S.leads.filter((x) => x.bid).length < 1 && S.cash > 9000) Sim.bid(l.id, 1);
         for (const c of S.contracts) if (c.offer) Sim.answerOffer(c.id, c.offer.type === 'renew' || (need === 0 && S.cash > 12000));
-        for (const u in D.UPGRADES) if (S.cash > D.UPGRADES[u].cost + 45000) { Sim.buyUpgrade(u); break; }
+        for (const u in D.UPGRADES) if (!S.upgrades[u] && !Sim.upgradeBlock(u) && S.cash > D.UPGRADES[u].cost + 45000) { Sim.buyUpgrade(u); break; }
       } else {
         for (const l of S.leads) if (!l.bid) Sim.bid(l.id, 0);
         if (S.teams.some((t) => t.fi == null)) S.floors.forEach((f, i) => f.pods.forEach((p, j) => Sim.fitPod(i, j)));
